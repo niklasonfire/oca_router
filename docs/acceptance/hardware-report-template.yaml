@@ -1,0 +1,68 @@
+schema_version: 1
+date: null # YYYY-MM-DD, quoted
+tester: null # GitHub handle or display name
+adapter: null # For example, coda-legacy
+native_device:
+  model: null # Physical model, for example LINUS14D
+  device_profile: null # Gateway Device Profile ID
+  firmware: null # Quoted version observed on the unit
+  hardware_revision: null
+  setup: null # scan or endpoint
+  settings: {} # Effective Adapter settings and manually verified prerequisites
+gateway:
+  commit: null # Full commit SHA
+  artifact: null # Release or build link, if available
+  host: null # Hardware, OS and architecture
+  settings: {} # Relevant overrides, e.g. active_poll_interval_ms
+controller:
+  name: null
+  version: null
+coverage_notes: null # Sampling, prerequisites and scope decisions
+checks:
+  - id: setup
+    scope: required
+    result: not_run
+    observed: null
+    evidence: [] # Observations, repo-relative files or links
+  - id: controller-connect
+    scope: required
+    result: not_run
+    observed: null
+    evidence: []
+  - id: property-read # Copy for each role path in scope
+    scope: required
+    role_path: null
+    result: not_run
+    expected: null
+    observed: null
+    evidence: []
+  - id: property-write # Copy for each role path in scope
+    scope: required
+    role_path: null
+    result: not_run
+    before: null
+    requested: null
+    expected: null
+    observed: null
+    restored: null # Value verified after restoring the original setting
+    evidence: []
+  - id: native-change # Copy for each applicable control family
+    scope: required
+    role_path: null
+    result: not_run
+    expected: null
+    observed: null
+    elapsed_ms: null
+    evidence: []
+  - id: offline-recovery
+    scope: required
+    result: not_run
+    observed: null
+    evidence: []
+  - id: gateway-restart
+    scope: required
+    result: not_run
+    observed: null
+    evidence: []
+# Add Adapter-specific checks with stable IDs and use scope: additional where appropriate.
+# For fail, blocked, not_run or not_applicable, explain the result in observed.

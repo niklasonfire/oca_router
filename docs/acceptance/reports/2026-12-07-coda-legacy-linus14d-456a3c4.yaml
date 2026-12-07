@@ -1,0 +1,262 @@
+# LINUS14D hardware acceptance report
+
+schema_version: 1
+date: "2026-12-07"
+tester: NN
+adapter: coda-legacy
+native_device:
+  model: LINUS14D
+  device_profile: LINUS14
+  firmware: "3.70"
+  hardware_revision: null
+  setup: endpoint
+  settings: {}
+gateway:
+  commit: 456a3c4ad6dff7dc1e63aabb62d4e7a7c7e8bfc6
+  artifact: null
+  host: Ubuntu 26.04.1 LTS, x86_64
+  settings: {}
+controller:
+  name: AES70 Explorer
+  version: "1.0.0" # Version from the running local build's package metadata
+coverage_notes: >-
+  The operator accepted the implemented Gain and Mute scope and Gateway
+  lifecycle checks for this LINUS14D on 2026-12-07.
+  The tester confirmed reads and writes for Gain and Mute on all four channels.
+  Exact per-channel before, requested, and restored values were not recorded.
+checks:
+  - id: setup
+    scope: required
+    result: pass
+    observed: >-
+      Scan returned no candidates. Endpoint setup succeeded and selected
+      LINUS14 for the physical LINUS14D. The Proxy Device was reachable and
+      presented four channels with Gain and Mute.
+    evidence:
+      - Endpoint setup response and subsequent device list showed the same reachable Proxy Device.
+      - AES70 Explorer showed all four channels and the Control API returned all eight properties.
+  - id: controller-connect
+    scope: required
+    result: pass
+    observed: >-
+      Initial connection in AES70 Explorer succeeded. The operator saw four
+      channels with Gain and Mute and could control both. The Proxy Device
+      later disappeared from Explorer and became visible again after the
+      operator restarted Explorer. The operator is watching for recurrence.
+    evidence:
+      - Operator observation during the LINUS14D hardware run.
+      - >-
+        Follow-up at 13:51 CET showed the Proxy Device reachable, TCP port 65000
+        listening, a live Explorer TCP session, and a resolvable _oca._tcp
+        advertisement. The Control API returned all eight properties.
+  - id: property-read
+    scope: required
+    role_path: Channel 1/Gain
+    result: pass
+    expected: null
+    observed: Successful read reported by the tester.
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-write
+    scope: required
+    role_path: Channel 1/Gain
+    result: pass
+    before: null
+    requested: null
+    expected: null
+    observed: Successful write reported by the tester.
+    restored: null
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-read
+    scope: required
+    role_path: Channel 1/Mute
+    result: pass
+    expected: null
+    observed: Successful read reported by the tester.
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-write
+    scope: required
+    role_path: Channel 1/Mute
+    result: pass
+    before: null
+    requested: null
+    expected: null
+    observed: Successful write reported by the tester.
+    restored: null
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-read
+    scope: required
+    role_path: Channel 2/Gain
+    result: pass
+    expected: null
+    observed: Successful read reported by the tester.
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-write
+    scope: required
+    role_path: Channel 2/Gain
+    result: pass
+    before: null
+    requested: null
+    expected: null
+    observed: Successful write reported by the tester.
+    restored: null
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-read
+    scope: required
+    role_path: Channel 2/Mute
+    result: pass
+    expected: null
+    observed: Successful read reported by the tester.
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-write
+    scope: required
+    role_path: Channel 2/Mute
+    result: pass
+    before: null
+    requested: null
+    expected: null
+    observed: Successful write reported by the tester.
+    restored: null
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-read
+    scope: required
+    role_path: Channel 3/Gain
+    result: pass
+    expected: null
+    observed: Successful read reported by the tester.
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-write
+    scope: required
+    role_path: Channel 3/Gain
+    result: pass
+    before: null
+    requested: null
+    expected: null
+    observed: Successful write reported by the tester.
+    restored: null
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-read
+    scope: required
+    role_path: Channel 3/Mute
+    result: pass
+    expected: null
+    observed: Successful read reported by the tester.
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-write
+    scope: required
+    role_path: Channel 3/Mute
+    result: pass
+    before: null
+    requested: null
+    expected: null
+    observed: Successful write reported by the tester.
+    restored: null
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-read
+    scope: required
+    role_path: Channel 4/Gain
+    result: pass
+    expected: null
+    observed: Successful read reported by the tester.
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-write
+    scope: required
+    role_path: Channel 4/Gain
+    result: pass
+    before: null
+    requested: null
+    expected: null
+    observed: Successful write reported by the tester.
+    restored: null
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-read
+    scope: required
+    role_path: Channel 4/Mute
+    result: pass
+    expected: null
+    observed: Successful read reported by the tester.
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: property-write
+    scope: required
+    role_path: Channel 4/Mute
+    result: pass
+    before: null
+    requested: null
+    expected: null
+    observed: Successful write reported by the tester.
+    restored: null
+    evidence:
+      - Tester confirmed Gain and Mute reads and writes on all four channels.
+  - id: native-change
+    scope: required
+    role_path: Channel 1/Gain
+    result: pass
+    expected: null
+    observed: The front-panel Gain change appeared in AES70 Explorer without a manual refresh.
+    elapsed_ms: null # No timed measurement
+    evidence:
+      - Tester estimated about 500 ms in the slowest case across both front-panel checks.
+  - id: native-change
+    scope: required
+    role_path: Channel 4/Mute
+    result: pass
+    expected: null
+    observed: The front-panel Mute change appeared in AES70 Explorer without a manual refresh.
+    elapsed_ms: null # No timed measurement
+    evidence:
+      - Tester estimated about 500 ms in the slowest case across both front-panel checks.
+  - id: offline-recovery
+    scope: required
+    result: pass
+    observed: >-
+      With the Native Device disconnected from Ethernet, the Explorer fader
+      could not be changed and Explorer showed no error. A separate CLI write
+      with Ethernet disconnected returned exit 1. After reconnection, the
+      existing Proxy Device's fader updated to the value on the amplifier.
+    evidence:
+      - Tester observed the fader before disconnection and after reconnecting the amplifier.
+      - 'ocagw set: could not confirm a write to Native Device [MAC redacted]: address rediscovery is backed off (exit 1).'
+  - id: gateway-restart
+    scope: required
+    result: pass
+    observed: >-
+      After restarting ocagwd, the existing Proxy Device returned as LINUS14D
+      Acceptance with the same MAC and TCP port 65000. The Gateway reported it
+      reachable and returned Channel 1/Gain at 0.0 dB. Explorer had an active
+      TCP session to the restarted Gateway.
+    evidence:
+      - Tester confirmed the restart check passed.
+      - The restarted ocagwd process, device list, live Gain read and Explorer socket were observed locally.
+  - id: native-delay-read
+    scope: additional
+    result: pass
+    observed: The two-argument query returned a matching channel and zero delay samples for all four outputs.
+    evidence:
+      - '`*GET_DELAY=1,0` through `*GET_DELAY=4,0` returned `*DELAY=1,0,0` through `*DELAY=4,0,0`.'
+      - 'The abbreviated query `*GET_DELAY=0` timed out at the CLI.'
+  - id: native-fallback-read
+    scope: additional
+    result: pass
+    observed: Analog fallback was disabled.
+    evidence:
+      - '`*GET_FALLBACK` returned `*FALLBACK=0`.'
+  - id: native-active-snapshot-read
+    scope: additional
+    result: pass
+    observed: The device returned active snapshot 21 with a padded name.
+    evidence:
+      - '`*GET_ACT_SNAPSHOT` returned `*ACT_SNAPSHOT=21,HP5HP5HP5HP5    `.'

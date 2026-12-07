@@ -1,0 +1,14 @@
+[package]
+name = "coda-linus64"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+clap.workspace = true
+gateway-core.workspace = true
+native-io.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }

@@ -1,0 +1,682 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gateway Control API",
+    "version": "0.1.0",
+    "description": "The default loopback listener allows unauthenticated requests with a Host header of localhost, 127.0.0.1, or [::1], with an optional port. With LAN exposure enabled, bearer authentication is required on every request, including requests from loopback."
+  },
+  "security": [{ "bearerAuth": [] }, {}],
+  "paths": {
+    "/openapi.json": {
+      "get": {
+        "operationId": "getOpenApi",
+        "summary": "Get the Control API description",
+        "responses": {
+          "200": {
+            "description": "The OpenAPI document.",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "421": { "$ref": "#/components/responses/MisdirectedRequest" }
+        }
+      }
+    },
+    "/scan": {
+      "post": {
+        "operationId": "scan",
+        "summary": "Find Native Devices",
+        "description": "Asks the registered Adapters to discover Native Devices, refreshes the saved address of each set-up Native Device found, and returns the current results sorted by MAC address.",
+        "responses": {
+          "200": {
+            "description": "Discovered Native Devices. An empty array indicates no replies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/NativeDevice" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "421": { "$ref": "#/components/responses/MisdirectedRequest" },
+          "500": {
+            "description": "An Adapter could not complete its scan or the Gateway could not save an updated address.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ControlApiError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/proxies": {
+      "get": {
+        "operationId": "listProxies",
+        "summary": "List set-up Proxy Devices",
+        "description": "Returns Proxy Devices sorted by Native Device MAC address.",
+        "responses": {
+          "200": {
+            "description": "Set-up Proxy Devices, or an empty array.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/ProxyDevice" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "421": { "$ref": "#/components/responses/MisdirectedRequest" },
+          "500": { "$ref": "#/components/responses/ProxyOperationFailed" }
+        }
+      },
+      "post": {
+        "operationId": "addProxyByEndpoint",
+        "summary": "Set up a Native Device directly by Endpoint",
+        "description": "Saves and presents a Proxy Device without a prior Scan. The Gateway uses the MAC reported by the Adapter's protocol or, for Adapters without identity, contacts the Endpoint and looks up its IPv4 address in the Linux neighbour table.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AddProxyByEndpoint" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The newly set-up Proxy Device, including its Device Profile and any warning.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProxyDevice" }
+              }
+            }
+          },
+          "400": { "description": "Malformed JSON." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "409": { "description": "The Native Device is already set up, or a static IPv4 change is in progress for its MAC or Endpoint." },
+          "413": { "description": "The request body exceeds the Control API's size limit." },
+          "415": { "description": "The request body needs a JSON content type." },
+          "421": { "$ref": "#/components/responses/MisdirectedRequest" },
+          "422": { "description": "Invalid request body, Endpoint, Adapter, Device Profile, name, or per-device Adapter settings, or the model cannot be controlled." },
+          "500": { "$ref": "#/components/responses/ProxyOperationFailed" },
+          "502": {
+            "description": "The Endpoint could not be resolved or contacted, or no usable MAC was found in the neighbour table.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ControlApiError" }
+              }
+            }
+          },
+          "503": { "$ref": "#/components/responses/ProxyUnavailable" }
+        }
+      }
+    },
+    "/proxies/{mac}": {
+      "parameters": [{ "$ref": "#/components/parameters/NativeMac" }],
+      "get": {
+        "operationId": "showProxy",
+        "summary": "Show the Proxy Device tree and live values",
+        "description": "Returns every object in ascending ONo order. Mapped properties use the cache or refresh from the Native Device. Polling Adapters cache values for 100 ms. Push Adapters use samples from the current session, or last-known values while disconnected. Objects that could not be refreshed have a null value and an error. The tree is returned even if some or all live values are unavailable.",
+        "responses": {
+          "200": {
+            "description": "The Proxy Device tree with live property values or per-object read errors.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProxyTree" }
+              }
+            }
+          },
+          "400": { "description": "Invalid MAC address." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/UnknownProxyValue" },
+          "421": { "$ref": "#/components/responses/MisdirectedRequest" },
+          "503": { "$ref": "#/components/responses/ProxyUnavailable" }
+        }
+      },
+      "post": {
+        "operationId": "addProxy",
+        "summary": "Set up a scanned Native Device as a Proxy Device",
+        "description": "Saves the setup for a discovered Native Device, starts its OCP.1 listener, and queues its advertisement when DNS-SD is enabled. If a saved Proxy Device failed to start, this operation retries presentation with its stored name and port.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": ["string", "null"],
+                    "description": "Proxy Device name, up to 64 UTF-8 bytes. Omit or set to null to use the model and the last four hexadecimal digits of the MAC.",
+                    "examples": ["Stage Left Amp"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The newly set-up or recovered Proxy Device.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProxyDevice" }
+              }
+            }
+          },
+          "400": { "description": "Invalid MAC address or malformed JSON." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "description": "The Gateway has not discovered this MAC." },
+          "409": { "description": "The Proxy Device is already running, or a static IPv4 change is in progress for its MAC or Endpoint." },
+          "413": { "description": "The request body exceeds the Control API's size limit." },
+          "415": { "description": "The request body needs a JSON content type." },
+          "421": { "$ref": "#/components/responses/MisdirectedRequest" },
+          "422": { "description": "Invalid name or request body, uncontrollable model, or missing Device Profile." },
+          "500": { "$ref": "#/components/responses/ProxyOperationFailed" },
+          "503": { "description": "No TCP port is available in the configured range, the stored port is occupied, or the Gateway is shutting down." }
+        }
+      },
+      "delete": {
+        "operationId": "removeProxy",
+        "summary": "Stop presenting a Proxy Device",
+        "description": "Removes the saved setup, closes the OCP.1 listener and Controller sessions for this Proxy Device, and withdraws any DNS-SD advertisement.",
+        "responses": {
+          "200": {
+            "description": "Details of the removed Proxy Device.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProxyDevice" }
+              }
+            }
+          },
+          "400": { "description": "Invalid MAC address." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "description": "No Proxy Device was set up for this MAC." },
+          "409": { "description": "A static IPv4 change is in progress for this MAC." },
+          "421": { "$ref": "#/components/responses/MisdirectedRequest" },
+          "500": { "$ref": "#/components/responses/ProxyOperationFailed" }
+        }
+      }
+    },
+    "/proxies/{mac}/values/{role_path}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/NativeMac" },
+        {
+          "name": "role_path",
+          "in": "path",
+          "required": true,
+          "description": "Case-sensitive slash-separated role path, percent-encoded as a path parameter. For example, Channel%201%2FGain.",
+          "schema": { "type": "string", "minLength": 1, "examples": ["Channel 1/Gain"] }
+        }
+      ],
+      "get": {
+        "operationId": "getProxyValue",
+        "summary": "Read a live value by role path",
+        "description": "Uses a value sampled less than 100 ms ago for polling Adapters. Push Adapters use a sample from the current session, or the last-known value while disconnected. Otherwise waits for a successful refresh from the Native Device.",
+        "responses": {
+          "200": {
+            "description": "The object and its current Gain or Mute value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/ProxyObject" },
+                    {
+                      "properties": { "value": { "$ref": "#/components/schemas/LivePropertyValue" } },
+                      "not": { "required": ["error"] }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid MAC address or role path encoding." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/UnknownProxyValue" },
+          "421": { "$ref": "#/components/responses/MisdirectedRequest" },
+          "502": { "$ref": "#/components/responses/LiveReadFailed" },
+          "503": { "$ref": "#/components/responses/ProxyUnavailable" }
+        }
+      },
+      "put": {
+        "operationId": "setProxyValue",
+        "summary": "Set a value by role path and wait for confirmation",
+        "description": "Confirms the requested value in the Native Device's write queue under one deadline. The Adapter can round the value to native resolution and requires acknowledgement or matching read-back. Action role paths accept explicit invocations, including identical requests.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["value"],
+                "properties": {
+                  "value": {
+                    "$ref": "#/components/schemas/PropertySetting"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The object and its confirmed value or last accepted action request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/ProxyObject" },
+                    {
+                      "properties": { "value": { "$ref": "#/components/schemas/LivePropertyValue" } },
+                      "not": { "required": ["error"] }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid MAC address, role path encoding or JSON syntax." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/UnknownProxyValue" },
+          "415": { "description": "Expected an application/json request body." },
+          "421": { "$ref": "#/components/responses/MisdirectedRequest" },
+          "422": { "description": "The value is missing, incompatible with the role path or outside its allowed range." },
+          "502": {
+            "description": "The Gateway could not confirm the write. A timeout or mismatch is reported as an error. Mismatch errors give the expected and read-back values in native units.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ControlApiError" }
+              }
+            }
+          },
+          "503": { "$ref": "#/components/responses/ProxyUnavailable" }
+        }
+      }
+    },
+    "/proxies/{mac}/static-ipv4": {
+      "post": {
+        "operationId": "setStaticIpv4",
+        "summary": "Configure a Native Device's static IPv4 address",
+        "description": "Currently supported for LINUS6.4. Reserves the destination through verification and persistence. Verifies the MAC, model and settings at the destination and skips the SET if they already match. When a SET is needed, sends it once and uses bounded read-only verification across the transition. The Proxy Device keeps its identity and OCP.1 port.",
+        "parameters": [{ "$ref": "#/components/parameters/NativeMac" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["address", "netmask"],
+                "properties": {
+                  "address": { "type": "string", "format": "ipv4" },
+                  "netmask": { "type": "string", "format": "ipv4" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The verified and saved Native Device Endpoint.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["endpoint"],
+                  "properties": { "endpoint": { "type": "string" } }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid MAC address or malformed JSON." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "description": "The MAC has no configured Proxy Device." },
+          "409": { "description": "The destination Endpoint belongs to another Native Device or is reserved by another Endpoint operation." },
+          "413": { "description": "The request body exceeds the Control API's size limit." },
+          "415": { "description": "The request body needs a JSON content type." },
+          "421": { "$ref": "#/components/responses/MisdirectedRequest" },
+          "422": { "description": "Unsupported Adapter or invalid IPv4 address or netmask." },
+          "502": { "description": "The Native Device rejected the change, or the Gateway could not verify or persist the new Endpoint. If saving fails after verification, the running Gateway retains the verified Endpoint." },
+          "504": { "description": "The source identity check or destination verification timed out." }
+        }
+      }
+    },
+    "/native/{mac}/send": {
+      "post": {
+        "operationId": "sendNative",
+        "summary": "Send a raw Native command",
+        "description": "Sends a raw Native command through the Native Device's Adapter and transaction queue. Bypasses cache and confirmation. CODA Legacy uses text, can rediscover after a timeout, and verifies identity before sending replyless commands. SQ uses hex and returns an empty reply for a replyless set.",
+        "parameters": [{ "$ref": "#/components/parameters/NativeMac" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/NativeCommand" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The original request and raw reply.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/NativeCommandResult" }
+              }
+            }
+          },
+          "400": { "description": "Invalid MAC address or malformed JSON." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": {
+            "description": "The Gateway has not discovered this MAC.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ControlApiError" }
+              }
+            }
+          },
+          "413": { "description": "The request body exceeds the Control API's size limit." },
+          "415": { "description": "The request body needs a JSON content type." },
+          "421": { "$ref": "#/components/responses/MisdirectedRequest" },
+          "422": { "description": "The JSON body does not contain a string request, or the Adapter rejected the Native command format." },
+          "500": {
+            "description": "The Adapter could not complete the Native command or the Gateway could not save an updated address.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ControlApiError" }
+              }
+            }
+          },
+          "504": {
+            "description": "The command or its identity check timed out, or the Native Device is in rediscovery backoff.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ControlApiError" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "NativeMac": {
+        "name": "mac",
+        "in": "path",
+        "required": true,
+        "description": "Native Device MAC address as 12 hexadecimal digits or six colon-separated octets.",
+        "schema": {
+          "type": "string",
+          "pattern": "^([0-9A-Fa-f]{12}|[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5})$"
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Use the token generated by ocagwd and available locally through ocagw token show."
+      }
+    },
+    "responses": {
+      "MisdirectedRequest": {
+        "description": "The default loopback listener requires a Host header of localhost, 127.0.0.1, or [::1], with an optional port.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ControlApiError" }
+          }
+        }
+      },
+      "ProxyOperationFailed": {
+        "description": "The Gateway could not complete the Proxy Device operation.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ControlApiError" }
+          }
+        }
+      },
+      "UnknownProxyValue": {
+        "description": "No Proxy Device was set up for this MAC, or no live value is mapped to the role path.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ControlApiError" }
+          }
+        }
+      },
+      "LiveReadFailed": {
+        "description": "The Gateway could not obtain a fresh value from the Native Device.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ControlApiError" }
+          }
+        }
+      },
+      "ProxyUnavailable": {
+        "description": "The Proxy Device failed to start, or the Gateway is shutting down.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ControlApiError" }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The LAN listener requires a valid bearer token.",
+        "headers": {
+          "WWW-Authenticate": { "schema": { "type": "string", "const": "Bearer" } }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ControlApiError" }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "AdapterSettings": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Per-device settings validated by the selected Adapter and Device Profile. The SQ and SQ+ profiles accept midi_channel as an integer from 1 to 16, defaulting to 1.",
+        "properties": {
+          "firmware": {
+            "enum": ["1.5", "1.6", 1.5, 1.6],
+            "description": "Applies only to profile SQ. Version 1.5 exposes Matrix 1–3. Version 1.6 exposes Matrix 1–6. For SQ, omitting firmware selects 1.5 and adds the assumed-firmware warning. Firmware must be omitted for SQ+."
+          }
+        },
+        "examples": [{"midi_channel": 2, "firmware": "1.6"}, {"midi_channel": 2}]
+      },
+      "AddProxyByEndpoint": {
+        "type": "object",
+        "required": ["adapter", "endpoint"],
+        "properties": {
+          "adapter": { "type": "string", "description": "Adapter id.", "examples": ["coda-legacy", "allenheath-sq"] },
+          "endpoint": {
+            "type": "string",
+            "description": "Host and port, with IPv6 addresses in brackets. Omit the port if the Adapter supplies a default.",
+            "examples": ["192.168.1.20", "amp.example:3000", "[2001:db8::20]:3000"]
+          },
+          "profile": {
+            "type": ["string", "null"],
+            "description": "Device Profile id. Required if the Adapter has no protocol identity or the profile cannot be verified on the wire. Where the Adapter reports the model, an explicit id must match its Device Profile.",
+            "examples": ["LINUS14", "SQ", "SQ+"]
+          },
+          "settings": { "$ref": "#/components/schemas/AdapterSettings" },
+          "name": {
+            "type": ["string", "null"],
+            "description": "Proxy Device name, up to 64 UTF-8 bytes. Omit or set to null to use the model and the last four hexadecimal digits of the MAC."
+          }
+        }
+      },
+      "ProxyDevice": {
+        "type": "object",
+        "required": ["mac", "name", "port", "reachable", "device_profile", "profile_warning"],
+        "properties": {
+          "mac": {
+            "type": "string",
+            "pattern": "^[0-9A-F]{2}(:[0-9A-F]{2}){5}$",
+            "description": "Native Device identity."
+          },
+          "settings": { "$ref": "#/components/schemas/AdapterSettings" },
+          "name": { "type": "string", "description": "Proxy Device name." },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "device_profile": { "type": "string", "description": "The selected Device Profile id." },
+          "device_revision": { "type": "string", "description": "Device revision reported through OCA when the Native Device supplied version information during setup." },
+          "profile_warning": {
+            "type": ["string", "null"],
+            "description": "The Adapter's warning for an unverifiable Device Profile, or null for a verifiable Device Profile. SQ and SQ+ always warn that the Gateway cannot verify firmware generation, MIDI channel, or fader law on the wire and that a wrong generation changes other controls than the ones shown."
+          },
+          "reachable": {
+            "type": "boolean",
+            "description": "Last observed Native Device reachability. Push Adapters require protocol liveness on the current connection before reporting reachable."
+          },
+          "error": {
+            "type": "string",
+            "description": "Present when the Proxy Device could not start on its stored port."
+          }
+        }
+      },
+      "ProxyTree": {
+        "type": "object",
+        "required": ["mac", "name", "port", "device_profile", "profile_warning", "objects"],
+        "properties": {
+          "mac": {
+            "type": "string",
+            "pattern": "^[0-9A-F]{2}(:[0-9A-F]{2}){5}$",
+            "description": "Native Device identity."
+          },
+          "settings": { "$ref": "#/components/schemas/AdapterSettings" },
+          "name": { "type": "string", "description": "Proxy Device name." },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "endpoint": { "type": "string", "description": "Last known Native Device Endpoint for a persistent Interaction." },
+          "device_profile": { "type": "string", "description": "The selected Device Profile id." },
+          "device_revision": { "type": "string", "description": "Device revision reported through OCA when the Native Device supplied version information during setup." },
+          "profile_warning": {
+            "type": ["string", "null"],
+            "description": "The Adapter's warning for an unverifiable Device Profile, or null for a verifiable Device Profile. SQ and SQ+ always warn that the Gateway cannot verify firmware generation, MIDI channel, or fader law on the wire and that a wrong generation changes other controls than the ones shown."
+          },
+          "objects": {
+            "type": "array",
+            "description": "Every Proxy Device object sorted by ONo, including the managers and root block.",
+            "items": { "$ref": "#/components/schemas/ProxyObject" }
+          }
+        }
+      },
+      "ProxyObject": {
+        "type": "object",
+        "required": ["role", "path", "class", "ono", "value"],
+        "properties": {
+          "role": { "type": "string", "description": "OCA role. The root block has an empty role." },
+          "path": { "type": "string", "description": "Slash-separated role path. The root block has an empty path." },
+          "class": { "type": "string", "examples": ["OcaGain"] },
+          "ono": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+          "value": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/LivePropertyValue" },
+              { "type": "null", "description": "An unmapped object or a failed read." }
+            ]
+          },
+          "position_name": {
+            "type": "string",
+            "description": "Name of the confirmed Switch position, when available.",
+            "examples": ["Off", "On"]
+          },
+          "error": {
+            "type": "string",
+            "description": "Present only when the mapped value could not be read. In this case value is null."
+          }
+        },
+        "if": { "required": ["error"] },
+        "then": { "properties": { "value": { "type": "null" } } }
+      },
+      "PropertySetting": {
+        "description": "The role determines whether to use a scalar, an object or an array and validates its schema.",
+        "oneOf": [
+          { "type": "number", "description": "A scalar in the units of the role or a one-based integer Switch position index.", "examples": [-6, 0.5, 2] },
+          { "type": "boolean", "description": "Mute state. True means muted." },
+          { "type": "string", "description": "Switch position name, with case preserved.", "examples": ["Off", "On"] },
+          { "type": "object", "description": "Structured request with the schema of the target role.", "examples": [{"delta_db":-1.5}] },
+          { "type": "array", "description": "An ordered list of structured values such as impedance points." }
+        ]
+      },
+      "LivePropertyValue": {
+        "oneOf": [
+          { "type": "number", "description": "Gain in dB." },
+          { "type": "boolean", "description": "Mute state. True means muted." },
+          { "$ref": "#/components/schemas/PanBalanceValue" },
+          { "$ref": "#/components/schemas/SwitchValue" },
+          { "type": "string", "description": "Confirmed text reading." },
+          { "type": "object", "required": ["number"], "additionalProperties": false,
+            "properties": { "number": { "type": "number", "description": "Confirmed scalar in the role's units." } } },
+          { "type": "object", "required": ["boolean"], "additionalProperties": false,
+            "properties": { "boolean": { "type": "boolean", "description": "Confirmed Boolean reading." } } },
+          { "type": "object", "required": ["json"], "additionalProperties": false,
+            "properties": { "json": { "description": "Structured value or the last confirmed action request. Null means the action has yet to succeed." } } }
+        ]
+      },
+      "PanBalanceValue": {
+        "type": "object",
+        "required": ["pan_balance"],
+        "additionalProperties": false,
+        "properties": {
+          "pan_balance": { "type": "number", "description": "The confirmed Pan/Balance position.", "examples": [0.5] }
+        }
+      },
+      "SwitchValue": {
+        "type": "object",
+        "required": ["switch"],
+        "additionalProperties": false,
+        "properties": {
+          "switch": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "The confirmed one-based Switch position index." }
+        }
+      },
+      "ControlApiError": {
+        "type": "object",
+        "required": ["error"],
+        "properties": { "error": { "type": "string" } }
+      },
+      "NativeCommand": {
+        "type": "object",
+        "required": ["request"],
+        "properties": {
+          "request": { "type": "string", "examples": ["*GET_GAIN=0", "B2 63 00 B2 62 0A B2 60 7F"] }
+        }
+      },
+      "NativeCommandResult": {
+        "type": "object",
+        "required": ["request", "reply", "bypasses_cache", "bypasses_confirmation"],
+        "properties": {
+          "request": { "type": "string", "examples": ["*GET_GAIN=0", "B2 63 00 B2 62 0A B2 60 7F"] },
+          "reply": { "type": "string", "examples": ["*GAIN=1,0,0", "B2 63 00 B2 62 0A B2 06 00 B2 26 00", ""] },
+          "bypasses_cache": { "type": "boolean", "const": true },
+          "bypasses_confirmation": { "type": "boolean", "const": true }
+        }
+      },
+      "NativeDevice": {
+        "type": "object",
+        "required": ["model", "mac", "address", "status"],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model as reported by the Native Device."
+          },
+          "mac": {
+            "type": "string",
+            "pattern": "^[0-9A-F]{2}(:[0-9A-F]{2}){5}$",
+            "description": "Native Device identity."
+          },
+          "address": {
+            "type": "string",
+            "anyOf": [{ "format": "ipv4" }, { "format": "ipv6" }],
+            "description": "Source IP address of the discovery reply."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["controllable", "not_controllable", "no_device_profile"],
+            "description": "Whether a Device Profile supports setup, the model is known to be uncontrollable, or a Device Profile is unavailable."
+          }
+        }
+      }
+    }
+  }
+}

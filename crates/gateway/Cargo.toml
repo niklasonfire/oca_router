@@ -1,0 +1,40 @@
+[package]
+name = "gateway"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ocagw"
+path = "src/bin/ocagw.rs"
+
+[[bin]]
+name = "ocagwd"
+path = "src/bin/ocagwd.rs"
+
+[dependencies]
+allenheath-sq.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+clap = { workspace = true, features = ["env"] }
+coda-legacy.workspace = true
+coda-linus64.workspace = true
+gateway-core.workspace = true
+getrandom = "0.4"
+percent-encoding = "2"
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng = "0.10"
+subtle = "2"
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "net", "rt", "signal"] }
+ureq = { version = "3.4", default-features = false, features = ["json"] }
+
+[dev-dependencies]
+oca-device = { git = "https://github.com/niklasonfire/oca_rust_opus.git", rev = "3a4564ec77bf201ad834112c01eab4bd5f99c60f" }
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", default-features = false, features = ["user"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.31", default-features = false, features = ["net", "signal", "term"] }

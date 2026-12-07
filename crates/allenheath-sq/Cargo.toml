@@ -1,0 +1,12 @@
+[package]
+name = "allenheath-sq"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+clap.workspace = true
+gateway-core.workspace = true
+native-io.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt", "sync", "time"] }

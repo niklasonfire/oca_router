@@ -1,0 +1,91 @@
+name: CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: "1.93.0"
+
+jobs:
+  workspace:
+    name: Workspace checks (x86_64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that local reference files are untracked
+        run: |
+          ignored=$(git ls-files --cached --ignored --exclude-standard)
+          if [[ -n "$ignored" ]]; then
+            printf 'Tracked local files:\n%s\n' "$ignored" >&2
+            exit 1
+          fi
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked --workspace
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tests/controller/package-lock.json
+      - run: npm ci
+        working-directory: tests/controller
+      - run: npm test
+        working-directory: tests/controller
+
+  conformance:
+    name: Proxy Device conformance (AES70.js)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: scripts/fetch-aes70js-suite.sh
+      - run: scripts/run-conformance.sh
+
+  cross-build:
+    name: Cross-build (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: armv7-unknown-linux-gnueabihf
+            gnu_target: arm-linux-gnueabihf
+            deb_arch: armhf
+          - target: aarch64-unknown-linux-gnu
+            gnu_target: aarch64-linux-gnu
+            deb_arch: arm64
+    env:
+      RUST_TARGET: ${{ matrix.target }}
+      GNU_TARGET: ${{ matrix.gnu_target }}
+      DEB_ARCH: ${{ matrix.deb_arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust and target standard library
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"
+      - name: Install cross compiler, sysroot, and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "gcc-$GNU_TARGET" "libc6-dev-$DEB_ARCH-cross" qemu-user-static
+      - name: Cross-build ocagw and ocagwd
+        run: cargo build --locked --release --target "$RUST_TARGET" -p gateway --bins
+      - name: Build the host Native Simulator
+        run: cargo build --locked -p coda-legacy --bin coda-legacy-sim
+      - name: Scan a Native Simulator under QEMU
+        run: python3 scripts/qemu-smoke.py "$RUST_TARGET"
+      - name: Stage release binaries and licenses
+        run: python3 scripts/package-gateway.py "$RUST_TARGET" "target/$RUST_TARGET/release" "target/$RUST_TARGET/package"
+      - name: Upload release binaries and licenses
+        uses: actions/upload-artifact@v4
+        with:
+          name: gateway-${{ matrix.target }}
+          if-no-files-found: error
+          path: target/${{ matrix.target }}/package/

@@ -1,0 +1,24 @@
+[Unit]
+Description=OCA Gateway
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+User=ocagwd
+StateDirectory=gateway
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/ocagwd --config-dir ${STATE_DIRECTORY}
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# mDNS uses getifaddrs() to enumerate interfaces via netlink on Linux.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

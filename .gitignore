@@ -1,0 +1,11 @@
+/target/
+/.claude/worktrees/
+/.claude/settings.local.json
+/.cargo/local.toml
+/tests/controller/node_modules/
+/.reference/
+
+# Keep downloaded standards and protocol documentation local.
+*.[pP][dD][fF]
+*.[xX][mM][iI]
+*.[eE][aA][pP]
