@@ -21,13 +21,13 @@ See `docs/agents/issue-tracker.md`. In this environment only `gh api` (REST) wor
 
 ## Orchestrator reading
 
-- `CONTEXT.md` (glossary)
+- `GLOSSARY.md`
 - `docs/adr/0001`–`0004`
 - Spec issue #1 (v0.1 tracer bullet)
 
 ## Codex reading
 
-- `CONTEXT.md`
+- `GLOSSARY.md`
 - `docs/adr/*.md`
 - Spec issue #1 and the ticket itself (pasted into the prompt by the orchestrator)
 - `~/.claude/skills/tdd/SKILL.md` — read and follow

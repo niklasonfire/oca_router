@@ -43,7 +43,7 @@ and declared capabilities (discovery, push, poll, confirmation by read-back or b
 Specifically:
 
 - An **endpoint** is whatever the Transport needs (host and port, URL, bridged serial
-  port), not a `SocketAddr`. **Identity stays the MAC** (CONTEXT): reported by the
+  port), not a `SocketAddr`. **Identity stays the MAC** ([glossary](../../GLOSSARY.md)): reported by the
   protocol where possible, otherwise taken from the host's neighbour table.
 - **Discovery is an optional Adapter capability.** Every Adapter supports setting up a
   Native Device by endpoint and Device Profile; a Scan is offered only where the
