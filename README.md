@@ -5,11 +5,25 @@ OCA Router connects professional audio equipment to AES70 controllers. The
 device over OCP.1, with DNS-SD discovery. Use `ocagw` to configure the gateway,
 inspect devices, and read or change their controls.
 
-| Equipment | Adapter | Typical controls |
-| --- | --- | --- |
-| CODA Legacy LINUS amplifiers | `coda-legacy` | Channel gain and mute |
-| CODA LINUS6.4 | `coda-linus64` | Gain, mute, routing, snapshots, and telemetry |
-| Allen & Heath SQ and SQ+ | `allenheath-sq` | Fader, mute, pan, balance, sends, and assignments |
+## Compatibility matrix
+
+| Manufacturer | Physical model | Adapter | Typical controls | Hardware acceptance report |
+| --- | --- | --- | --- | --- |
+| CODA Audio | LINUS14D | `coda-legacy` | Channel gain and mute | [✅ (firmware 3.70)](docs/acceptance/reports/2026-12-07-coda-legacy-linus14d-456a3c4.yaml) |
+| CODA Audio | LINUS14, LINUS12C, LINUS10-C, LINUS5-C | `coda-legacy` | Channel gain and mute | ⚪ |
+| CODA Audio | LINUS6.4 | `coda-linus64` | Gain, mute, routing, snapshots, and telemetry | 🟡 (setup blocked, report pending) |
+| Allen & Heath | SQ-5, SQ-6, SQ-7 | `allenheath-sq` | Fader, mute, pan, balance, sends, and assignments | ⚪ |
+| Allen & Heath | SQ5+, SQ6+, SQ7+ | `allenheath-sq` | Fader, mute, pan, balance, sends, and assignments | ⚪ |
+
+**Legend** · ⚪ No report · 🟡 Incomplete · ✅ Passed
+
+Acceptance applies to the physical model, firmware, and Gateway build recorded in the report.
+
+### Run a hardware acceptance test
+
+1. Connect the Gateway and an AES70 Controller to the real device on an isolated test network with audio sources silent.
+2. Verify setup, reads and writes, device-side changes, and recovery after disconnect and Gateway restart. Restore the original values after testing. [Hardware acceptance runbook](docs/acceptance/adapter-hardware.md)
+3. Record the tester, model, firmware, Gateway commit, and results with evidence. Submit the filled YAML to `docs/acceptance/reports/` in a pull request. [Report template](docs/acceptance/hardware-report-template.yaml)
 
 ## Run the gateway
 
