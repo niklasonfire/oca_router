@@ -149,7 +149,8 @@ async fn settings(State(state): State<ManagementPage>) -> Response {
 async fn status(State(state): State<ManagementPage>) -> Response {
     let gateway = state.gateway();
     match tokio::task::spawn_blocking(move || gateway.status()).await {
-        Ok(status) => state.response(status),
+        Ok(Ok(status)) => state.response(status),
+        Ok(Err(error)) => error_response(error),
         Err(error) => error_response(io::Error::other(error)),
     }
 }

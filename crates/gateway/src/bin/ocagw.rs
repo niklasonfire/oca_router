@@ -318,7 +318,7 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
             }
             DaemonOperation::Status(target) => {
                 gateway.select_config_dir(target.target_config_dir)?;
-                write_daemon_status(&mut out, json, gateway.status())?;
+                write_daemon_status(&mut out, json, gateway.status()?)?;
             }
             DaemonOperation::Settings(options) => {
                 let settings = if options.save_defaults {

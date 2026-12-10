@@ -513,3 +513,27 @@ fn cli_restarts_a_verified_direct_daemon_and_preserves_its_options() {
         String::from_utf8_lossy(&stopped.stderr)
     );
 }
+
+#[test]
+fn an_unresponsive_managed_gateway_is_not_reported_stopped() {
+    let gateway = LocalGateway::new();
+    let started = gateway.cli().args(["daemon", "start"]).output().unwrap();
+    assert!(
+        started.status.success(),
+        "{}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    let pid = Pid::from_raw(
+        fs::read_to_string(gateway.pid_file())
+            .unwrap()
+            .parse()
+            .unwrap(),
+    );
+    kill(pid, Signal::SIGSTOP).unwrap();
+    let status = gateway.cli().args(["daemon", "status"]).output();
+    let _ = kill(pid, Signal::SIGCONT);
+    let status = status.unwrap();
+    assert!(!status.status.success());
+    assert!(String::from_utf8_lossy(&status.stderr).contains("Control API"));
+    assert!(status.stdout.is_empty());
+}

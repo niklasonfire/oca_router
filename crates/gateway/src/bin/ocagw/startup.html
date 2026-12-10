@@ -242,6 +242,7 @@
     restart.addEventListener('click', () => perform('restart'));
     stop.addEventListener('click', () => perform('stop'));
     readStatus().then(loadDefaults).catch((failure) => {
+      if (gateway.status === 'checking') showGateway({ status: 'unknown' });
       error.textContent = failure.message;
       form.querySelector('details').open = true;
       showEffective();
