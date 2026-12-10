@@ -62,6 +62,7 @@ struct StartupForm {
     save_defaults: bool,
     confirmed: bool,
     expected_instance: Option<String>,
+    expect_stopped: bool,
 }
 
 impl StartupForm {
@@ -101,6 +102,9 @@ impl StartupForm {
         }
         if let Some(expected) = self.expected_instance {
             command.arg(format!("--expected-instance={expected}"));
+        }
+        if self.expect_stopped {
+            command.arg("--expect-stopped");
         }
     }
 }
@@ -173,12 +177,13 @@ async fn transition(
     match operation.as_str() {
         "start" => run(management, "start", Some(form)).await,
         "stop" | "restart"
-            if !form.confirmed || form.expected_instance.as_deref().is_none_or(str::is_empty) =>
+            if !form.confirmed
+                || (form.expected_instance.as_deref().is_none_or(str::is_empty)
+                    && !(operation == "restart" && form.expect_stopped)) =>
         {
             fail(
                 StatusCode::CONFLICT,
-                "Confirm this Gateway lifecycle action with the selected daemon instance."
-                    .to_owned(),
+                "Confirm this Gateway lifecycle action with the selected daemon state.".to_owned(),
             )
         }
         "stop"

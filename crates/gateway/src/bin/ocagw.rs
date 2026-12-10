@@ -124,6 +124,9 @@ enum DaemonOperation {
         /// Require that this Gateway instance is still running
         #[arg(long)]
         expected_instance: Option<String>,
+        /// Require that no Gateway instance is running
+        #[arg(long, conflicts_with = "expected_instance")]
+        expect_stopped: bool,
     },
     /// Show the observed local Gateway state
     Status(TargetConfig),
@@ -337,6 +340,7 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
                 target,
                 options,
                 expected_instance,
+                expect_stopped,
             } => {
                 gateway.select_config_dir(target.target_config_dir)?;
                 let save = options.save_defaults;
@@ -344,8 +348,15 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
                     writeln!(out, "Restarting the local Gateway…")?;
                     out.flush()?;
                 }
-                let gateway =
-                    gateway.restart(options.into(), save, expected_instance.as_deref())?;
+                let target = if expect_stopped {
+                    lifecycle::RestartTarget::Stopped
+                } else {
+                    expected_instance.as_deref().map_or(
+                        lifecycle::RestartTarget::Any,
+                        lifecycle::RestartTarget::Instance,
+                    )
+                };
+                let gateway = gateway.restart(options.into(), save, target)?;
                 write_daemon_status(&mut out, json, lifecycle::DaemonStatus::Running { gateway })?;
             }
             DaemonOperation::Stop {

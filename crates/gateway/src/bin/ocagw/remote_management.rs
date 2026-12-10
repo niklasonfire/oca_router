@@ -4,7 +4,7 @@ use gateway::startup::StartupOptions;
 use serde_json::{Value, json};
 use ureq::{Agent, http::uri::Authority};
 
-use super::{CliError, DaemonOperation, StartupArgs, authorized, response_body};
+use super::{CliError, DaemonOperation, StartupArgs, TargetConfig, authorized, response_body};
 
 pub(super) fn run(
     address: &str,
@@ -52,15 +52,42 @@ pub(super) fn run(
     match operation {
         DaemonOperation::Start(options) => remote.post("start", startup_form(options)?),
         DaemonOperation::Settings(options) => remote.post("settings", startup_form(options)?),
-        DaemonOperation::Status => remote.get("status"),
-        DaemonOperation::Stop { expected_instance } => {
-            remote.confirm("stop", expected_instance, json!({}))
+        DaemonOperation::Status(target) => {
+            require_remote_target(target)?;
+            remote.get("status")
+        }
+        DaemonOperation::Stop {
+            target,
+            expected_instance,
+        } => {
+            require_remote_target(target)?;
+            remote.confirm("stop", expected_instance, false, json!({}))
         }
         DaemonOperation::Restart {
+            target,
             options,
             expected_instance,
-        } => remote.confirm("restart", expected_instance, startup_form(options)?),
+            expect_stopped,
+        } => {
+            require_remote_target(target)?;
+            remote.confirm(
+                "restart",
+                expected_instance,
+                expect_stopped,
+                startup_form(options)?,
+            )
+        }
     }
+}
+
+fn require_remote_target(target: TargetConfig) -> Result<(), CliError> {
+    if target.target_config_dir.is_some() {
+        return Err(CliError {
+            code: 2,
+            message: "--target-config-dir selects a directly launched local Gateway. Remote management selects the Gateway managed by the service at --management-address.".to_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn startup_form(args: StartupArgs) -> Result<Value, CliError> {
@@ -100,15 +127,17 @@ impl RemoteManagement<'_> {
         &self,
         operation: &str,
         expected_instance: Option<String>,
+        expect_stopped: bool,
         mut form: Value,
     ) -> Result<Value, CliError> {
         let status = self.get("status")?;
-        if expected_instance.is_none() && status["status"] == "stopped" {
-            return if operation == "stop" {
-                Ok(status)
-            } else {
-                self.post("start", form)
-            };
+        if expect_stopped || (expected_instance.is_none() && status["status"] == "stopped") {
+            if operation == "stop" {
+                return Ok(status);
+            }
+            form["confirmed"] = Value::Bool(true);
+            form["expect_stopped"] = Value::Bool(true);
+            return self.post(operation, form);
         }
 
         let instance = expected_instance
