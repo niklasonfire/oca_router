@@ -623,7 +623,14 @@ impl LocalGateway {
         })?;
 
         match self.wait_until_ready(Some(&mut child), Some(request), settings) {
-            Ok(ready) => Ok(ready),
+            Ok(ready) => {
+                // A foreground WebUI can start and stop several detached daemons.
+                // Reap each one without keeping a one-shot CLI invocation alive.
+                thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                Ok(ready)
+            }
             Err(error) => {
                 if child.try_wait()?.is_none() {
                     let _ = child.kill();
