@@ -108,3 +108,12 @@ tbody th { font-weight: 450; }
   padding: 8px 12px;
   font: inherit;
 }
+
+.device-tools { margin-top: 32px; }
+.section-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.device-tools > p { color: var(--muted); }
+
+.scan-results { margin-top: 16px; }
+.scan-results tr > :nth-child(4) { border-left: none; }
+.scan-results input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+.tool-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
