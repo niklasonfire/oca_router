@@ -20,7 +20,7 @@ until you choose **Change Gateway** or close the window.
 ## Build on Linux
 
 Install the [Tauri Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux),
-Rust 1.93 or later, and Node.js 24. From the repository root, run:
+Rust 1.93 or later, Node.js 24, and Python 3. From the repository root, run:
 
 ```sh
 npm ci --prefix ui
@@ -37,3 +37,5 @@ unless you override Cargo's target directory.
 - [Tauri](https://github.com/tauri-apps/tauri/tree/tauri-v2.13.0) and its
   [GStreamer asset plugin](https://github.com/tauri-apps/tauri-gstreamer-plugin/tree/gst-plugin-tauri-v0.0.2)
   are available under MIT or Apache 2.0. The package includes their MIT notice.
+- Rust dependencies and the standard library carry the notices staged under
+  `/usr/share/doc/oca-router/third-party/` in the Debian package.

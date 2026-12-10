@@ -6,7 +6,8 @@
   "build": {
     "beforeBuildCommand": "npm run build",
     "beforeDevCommand": "npm run build",
-    "frontendDist": "../dist"
+    "frontendDist": "../dist",
+    "beforeBundleCommand": "python3 ../../scripts/package-desktop-notices.py"
   },
   "app": {
     "windows": [
@@ -42,7 +43,8 @@
         "files": {
           "/usr/share/doc/oca-router/copyright": "../../../LICENSE",
           "/usr/share/doc/oca-router/LICENSE-PREACT.txt": "../dist/LICENSE-PREACT.txt",
-          "/usr/share/doc/oca-router/LICENSE-TAURI.txt": "../dist/LICENSE-TAURI.txt"
+          "/usr/share/doc/oca-router/LICENSE-TAURI.txt": "../dist/LICENSE-TAURI.txt",
+          "/usr/share/doc/oca-router/third-party": "gen/notices"
         }
       }
     }

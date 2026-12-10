@@ -2,9 +2,15 @@ name: FOH desktop
 
 on:
   push:
-    paths: ["ui/**", ".github/workflows/desktop.yml"]
+    paths: &desktop_paths
+      - "ui/**"
+      - "scripts/package-desktop-notices.py"
+      - "scripts/runtime_notices.py"
+      - "packaging/licenses/**"
+      - "LICENSE"
+      - ".github/workflows/desktop.yml"
   pull_request:
-    paths: ["ui/**", ".github/workflows/desktop.yml"]
+    paths: *desktop_paths
   workflow_dispatch:
 
 permissions:
