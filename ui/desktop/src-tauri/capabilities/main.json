@@ -1,11 +1,16 @@
 {
   "identifier": "main",
   "description": "Control API access for the local FOH window",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "allow-connect-gateway",
+    "allow-connect-management",
     "allow-disconnect-gateway",
-    "allow-gateway-address",
-    "allow-gateway-proxies"
+    "allow-gateway-selection",
+    "allow-gateway-control",
+    "allow-management-settings",
+    "allow-management-action"
   ]
 }

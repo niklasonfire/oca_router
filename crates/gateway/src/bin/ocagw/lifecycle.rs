@@ -422,7 +422,7 @@ impl LocalGateway {
         if self.is_service() {
             self.systemctl("stop")?;
         } else {
-            let token = read_control_api_token(&target.settings.config_dir)?;
+            let token = read_control_api_token(&self.root)?;
             let response = Agent::config_builder()
                 .proxy(None)
                 .max_redirects(0)

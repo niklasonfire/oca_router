@@ -39,3 +39,39 @@
   justify-content: flex-end;
   padding: 0.75rem max(1.25rem, calc((100% - 75rem) / 2));
 }
+
+.gateway-management {
+  max-width: 75rem;
+  margin: 0 auto;
+  padding: 1.25rem;
+}
+
+.gateway-management fieldset {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 0.35rem;
+}
+
+.gateway-management input:not([type="checkbox"]) {
+  display: block;
+  max-width: 28rem;
+  width: 100%;
+  margin-top: 0.25rem;
+}
+
+.gateway-actions,
+.gateway-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-top: 0.75rem;
+}
+
+.gateway-confirm p {
+  flex-basis: 100%;
+  margin: 0;
+}
