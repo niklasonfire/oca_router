@@ -1,6 +1,6 @@
 .gateway-connect {
-  max-width: 32rem;
-  margin: clamp(2rem, 8vh, 6rem) auto;
+  max-width: 39rem;
+  margin: clamp(1rem, 3vh, 3rem) auto;
 }
 
 .gateway-connect form {
@@ -76,9 +76,9 @@
   margin: 0;
 }
 .gateway-servers { margin-bottom: 24px; }
-.gateway-servers > ul { list-style: none; padding: 0; margin: 14px 0 0; }
+.gateway-servers > ul { list-style: none; padding: 4px; margin: 10px -4px 0; max-height: 15rem; overflow-y: auto; }
 .gateway-servers li { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
 .gateway-servers li + li { margin-top: 8px; }
 .gateway-servers li span { margin-left: 10px; font-size: 0.85rem; color: var(--muted); }
 .gateway-server-addresses { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.gateway-server-addresses button { color: var(--accent); font-family: ui-monospace, monospace; }
+.gateway-server-addresses button { color: var(--accent); font: 0.88rem ui-monospace, monospace; margin: 0; }

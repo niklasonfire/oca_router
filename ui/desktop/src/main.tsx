@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { render } from "preact";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { App } from "../../src/App";
 import type { ControlRequest } from "../../src/control-api";
 import { ManagementPanel, type SessionInfo } from "./management";
@@ -30,6 +30,7 @@ function Desktop() {
   const [mode, setMode] = useState<"control" | "management">("control");
   const [targetAddress, setTargetAddress] = useState("");
   const [expectedIdentity, setExpectedIdentity] = useState<string>();
+  const tokenInput = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const selectionId = selection?.id;
@@ -41,6 +42,10 @@ function Desktop() {
       setSelection(null);
     });
   }, []);
+
+  useEffect(() => {
+    if (expectedIdentity) tokenInput.current?.focus();
+  }, [expectedIdentity, targetAddress]);
 
   if (selection === undefined) return <p role="status">Opening OCA Router…</p>;
 
@@ -115,7 +120,7 @@ function Desktop() {
         }} required disabled={pending} />
         <p>Enter a hostname or IP address. The default port is {mode === "management" ? "8081" : "8080"}.</p>
         <label for="gateway-token">Gateway token</label>
-        <input key={expectedIdentity ? `${expectedIdentity}:${targetAddress}` : "manual"} id="gateway-token" type="password" name="token" autocomplete="off" required disabled={pending} />
+        <input key={expectedIdentity ? `${expectedIdentity}:${targetAddress}` : "manual"} ref={tokenInput} id="gateway-token" type="password" name="token" autocomplete="off" required disabled={pending} />
         <label><input type="checkbox" checked={mode === "management"} disabled={pending} onChange={(event) => {
           setMode(event.currentTarget.checked ? "management" : "control");
           setExpectedIdentity(undefined);
