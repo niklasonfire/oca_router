@@ -111,11 +111,15 @@ From the overview opened by `ocagw ui`, choose **Gateway lifecycle**.
 Gateway address. Stopping or restarting interrupts active Controller
 connections. To change options on restart, edit **Startup options** and
 select **Apply options and restart**. The lifecycle page stays available
-while the Gateway is stopped.
+while the Gateway is stopped. On a headless host with an already-running
+Gateway, use `ocagw ui --serve` to keep the lifecycle page available.
 
 On a packaged Pi, the commands operate on `ocagwd.service`. In development
-they manage the daemon started by `ocagw`. Stop a manually launched
-`ocagwd` using the process manager or terminal that launched it.
+they can also control a directly launched `ocagwd` from the same build.
+If it uses a nondefault directory, pass `--target-config-dir DIR` to the
+daemon command, or `--config-dir DIR` to `ocagw ui`. An older daemon that
+cannot confirm its identity must be stopped using its original terminal or
+process manager.
 
 ## Scan and manage Proxy Devices
 

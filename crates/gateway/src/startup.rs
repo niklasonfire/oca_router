@@ -189,10 +189,15 @@ impl StartupStore {
     }
 
     pub fn publish(&self, running: &RunningGateway) -> io::Result<()> {
+        let mode = if self.runtime_dir == self.root {
+            0o600
+        } else {
+            0o644
+        };
         write_json(
             &self.runtime_dir.join("startup-runtime.json"),
             running,
-            0o644,
+            mode,
         )
     }
 
