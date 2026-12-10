@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { ControlApiError, type ControlRequest, type ProxyDevice, listProxyDevices, sameOrigin } from "./control-api";
 
+import { EndpointSetupForm } from "./EndpointSetupForm";
 import { ScanPanel } from "./ScanPanel";
 
 type Overview =
@@ -88,6 +89,7 @@ export function App({ request }: { request?: ControlRequest }) {
           devices={overview.kind === "ready" ? overview.devices : undefined}
           onSetupComplete={refresh}
         />
+        <EndpointSetupForm request={controlRequest} ready={overview.kind === "ready"} onSetupComplete={refresh} />
       </main>
     </>
   );
