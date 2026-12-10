@@ -241,8 +241,8 @@ async fn systemd_exec_start_serves_a_scan() {
     let target = simulator([127, 0, 0, 1], "LINUS14", mac).await;
     let config = tempfile::tempdir().unwrap();
     fs::write(
-        config.path().join("config.yaml"),
-        format!("control_api_port: 0\nscan_targets: ['{target}']\n"),
+        config.path().join("startup-defaults.json"),
+        serde_json::json!({ "port": 0, "scan_targets": [target] }).to_string(),
     )
     .unwrap();
 

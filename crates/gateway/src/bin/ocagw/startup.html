@@ -14,9 +14,28 @@
       padding: 2rem 1rem;
       margin: 0 auto;
     }
-    button {
+    button, input, textarea {
       font: inherit;
+    }
+    button {
       padding: .5rem .85rem;
+    }
+    summary {
+      cursor: pointer;
+    }
+    fieldset {
+      border: 0;
+      padding: 0;
+      margin: 1rem 0;
+    }
+    label {
+      display: block;
+      margin-bottom: .75rem;
+    }
+    .wide {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
     }
     #startup-error {
       white-space: pre-wrap;
@@ -27,31 +46,120 @@
 <body>
   <main>
     <h1>Start Gateway</h1>
-    <p>Start the local Gateway to open its overview.</p>
-    <button id="startup-button" type="button">Start Gateway</button>
+    <p id="effective-settings">Loading startup settings…</p>
+    <form>
+      <details>
+        <summary>Startup options</summary>
+        <fieldset id="startup-options">
+          <label>Configuration directory <input class="wide" name="config_dir"></label>
+          <label>Control API port <input name="port" type="number" min="0" max="65535"></label>
+          <label><input name="expose_lan" type="checkbox"> Enable LAN access to the Control API</label>
+          <label>
+            CODA Legacy Scan targets (one IP:port per line)
+            <textarea class="wide" name="scan_targets" rows="3"></textarea>
+          </label>
+          <label>
+            LINUS6.4 Scan subnet (CIDR)
+            <input class="wide" name="linus64_scan_subnet" disabled>
+          </label>
+          <p id="linus64-support">This ocagwd build does not support LINUS6.4 Scan subnets.</p>
+          <label><input name="log_native_queue" type="checkbox"> Log Native Device transactions</label>
+          <label><input name="log_proxy_startup" type="checkbox"> Log Proxy Device startup</label>
+          <label><input name="save_defaults" type="checkbox"> Save as defaults for subsequent starts</label>
+        </fieldset>
+      </details>
+      <p><button id="startup-button" type="submit" disabled>Start Gateway</button></p>
+    </form>
     <p id="startup-status" role="status"></p>
     <p id="startup-error" role="alert"></p>
   </main>
   <script>
+    const form = document.querySelector('form');
     const button = document.querySelector('#startup-button');
+    const fields = document.querySelector('#startup-options');
+    const effective = document.querySelector('#effective-settings');
     const startupStatus = document.querySelector('#startup-status');
     const error = document.querySelector('#startup-error');
-    button.addEventListener('click', async () => {
+    let defaults = {};
+
+    function showEffective() {
+      const port = form.elements.port.value;
+      const exposed = form.elements.expose_lan.checked;
+      const address = exposed ? '0.0.0.0' : '127.0.0.1';
+      const endpoint = port === '0' ? `${address} (available port selected at startup)` : `${address}:${port}`;
+      effective.textContent = port
+        ? `${endpoint} · LAN exposure ${exposed ? 'enabled' : 'disabled'} · ${form.elements.config_dir.value}`
+        : 'Enter a port or start with the configured defaults.';
+    }
+
+    async function readResult(response) {
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      return result;
+    }
+
+    async function loadDefaults() {
+      try {
+        defaults = await readResult(await fetch('/settings'));
+        for (const [name, value] of Object.entries(defaults)) {
+          const field = form.elements.namedItem(name);
+          if (!field) continue;
+          if (field.type === 'checkbox') field.checked = value;
+          else field.value = Array.isArray(value) ? value.join('\n') : value ?? '';
+        }
+        form.elements.linus64_scan_subnet.disabled = !defaults.linus64_scan_supported;
+        document.querySelector('#linus64-support').hidden = defaults.linus64_scan_supported;
+      } catch (failure) {
+        error.textContent = failure.message;
+        form.querySelector('details').open = true;
+      } finally {
+        showEffective();
+        button.disabled = false;
+      }
+    }
+
+    function editedOptions() {
+      const options = {};
+      for (const field of fields.elements) {
+        const { name, type, value } = field;
+        if (field.disabled || name === 'save_defaults') continue;
+        let option = value;
+        if (type === 'checkbox') option = field.checked;
+        else if (type === 'number') option = value === '' ? undefined : Number(value);
+        else if (name === 'scan_targets') option = value.split(/\s+/).filter(Boolean);
+        if (option === '' && defaults[name] == null) continue;
+        if (Array.isArray(option) && !option.length && !defaults[name]) continue;
+        if (JSON.stringify(option) !== JSON.stringify(defaults[name])) options[name] = option;
+      }
+      return options;
+    }
+
+    form.addEventListener('input', showEffective);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const options = editedOptions();
+      const saveDefaults = form.elements.save_defaults.checked;
       button.disabled = true;
+      fields.disabled = true;
       startupStatus.textContent = 'Starting the Gateway. Waiting for the Control API…';
       error.textContent = '';
       try {
-        const response = await fetch('/start', { method: 'POST' });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error);
+        const response = await fetch('/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ options, save_defaults: saveDefaults }),
+        });
+        const result = await readResult(response);
         window.location.replace(result.overview);
       } catch (failure) {
         startupStatus.textContent = '';
         error.textContent = `Gateway startup failed. ${failure.message}`;
+        fields.disabled = false;
         button.disabled = false;
         button.focus();
       }
     });
+    loadDefaults();
   </script>
 </body>
 </html>

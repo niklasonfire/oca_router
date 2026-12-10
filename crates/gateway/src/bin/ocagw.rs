@@ -93,11 +93,58 @@ enum Command {
 #[derive(Subcommand)]
 enum DaemonOperation {
     /// Start the local Gateway and wait for its Control API
-    Start {
-        /// Development daemon configuration directory
-        #[arg(long, value_name = "DIR")]
-        config_dir: Option<PathBuf>,
-    },
+    Start(StartupArgs),
+    /// Inspect effective startup options and optionally save defaults
+    Settings(StartupArgs),
+}
+
+#[derive(clap::Args)]
+struct StartupArgs {
+    /// Gateway configuration directory
+    #[arg(long, value_name = "DIR")]
+    config_dir: Option<PathBuf>,
+    /// Control API port (0 selects an available port)
+    #[arg(long)]
+    port: Option<u16>,
+    /// Listen on all IPv4 interfaces and require bearer authentication
+    #[arg(long, conflicts_with = "loopback_only")]
+    expose_lan: bool,
+    /// Listen only on localhost
+    #[arg(long)]
+    loopback_only: bool,
+    /// CODA Legacy Scan target, repeatable
+    #[arg(long, value_name = "IP:PORT")]
+    scan_target: Vec<std::net::SocketAddrV4>,
+    /// Clear configured CODA Legacy Scan targets
+    #[arg(long, conflicts_with = "scan_target")]
+    clear_scan_targets: bool,
+    /// Turn Native Device transaction logging on or off
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    log_native_queue: Option<bool>,
+    /// Turn Proxy Device startup logging on or off
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    log_proxy_startup: Option<bool>,
+    /// LINUS6.4 Scan subnet on daemon builds that support it
+    #[arg(long, value_name = "CIDR")]
+    linus64_scan_subnet: Option<String>,
+    /// Save these options as defaults for subsequent starts
+    #[arg(long)]
+    save_defaults: bool,
+}
+
+impl From<StartupArgs> for gateway::startup::StartupOptions {
+    fn from(args: StartupArgs) -> Self {
+        Self {
+            config_dir: args.config_dir,
+            port: args.port,
+            expose_lan: (args.expose_lan || args.loopback_only).then_some(args.expose_lan),
+            scan_targets: (args.clear_scan_targets || !args.scan_target.is_empty())
+                .then_some(args.scan_target),
+            log_native_queue: args.log_native_queue,
+            log_proxy_startup: args.log_proxy_startup,
+            linus64_scan_subnet: args.linus64_scan_subnet,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -221,20 +268,38 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
         return Ok(());
     }
 
-    if let Command::Daemon(DaemonOperation::Start { config_dir }) = args.command {
-        let gateway = lifecycle::LocalGateway::new(args.address, address_is_default, config_dir)?;
-        if !json {
-            writeln!(out, "Waiting for the Control API at {}…", gateway.address)?;
-            out.flush()?;
-        }
-        gateway.start()?;
-        if json {
-            write_json(
-                &mut out,
-                &serde_json::json!({ "status": "running", "address": gateway.address }),
-            )?;
-        } else {
-            writeln!(out, "Gateway is running at {}.", gateway.address)?;
+    if let Command::Daemon(operation) = args.command {
+        let gateway = lifecycle::LocalGateway::new(args.address, address_is_default, None)?;
+        match operation {
+            DaemonOperation::Start(options) => {
+                let save = options.save_defaults;
+                if !json {
+                    writeln!(out, "Waiting for the Control API…")?;
+                    out.flush()?;
+                }
+                let running = gateway.start(options.into(), save)?;
+                if json {
+                    let mut status = serde_json::to_value(&running)?;
+                    status["status"] = "running".into();
+                    write_json(&mut out, &status)?;
+                } else {
+                    writeln!(out, "Gateway is running at {}.", running.address)?;
+                }
+            }
+            DaemonOperation::Settings(options) => {
+                let settings = if options.save_defaults {
+                    gateway.save_defaults(options.into())?
+                } else {
+                    gateway.settings(options.into())?
+                };
+                let mut details = serde_json::to_value(&settings)?;
+                details["address"] = serde_json::to_value(settings.address())?;
+                if json {
+                    write_json(&mut out, &details)?;
+                } else {
+                    writeln!(out, "{details:#}")?;
+                }
+            }
         }
         return Ok(());
     }
@@ -254,8 +319,8 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
         drop(out);
         let show = |url: &str| open_ui(url, json);
         let gateway = lifecycle::LocalGateway::new(args.address, address_is_default, config_dir)?;
-        if gateway.is_ready() {
-            show(&format!("http://{}/ui/", gateway.address))?;
+        if let Some(running) = gateway.running() {
+            show(&format!("http://{}/ui/", running.address))?;
         } else {
             startup_ui::serve(gateway, show)?;
         }

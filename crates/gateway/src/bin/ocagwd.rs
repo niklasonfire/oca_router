@@ -1,5 +1,3 @@
-#[path = "ocagwd/config.rs"]
-mod config;
 #[path = "ocagwd/web_ui.rs"]
 mod web_ui;
 
@@ -26,11 +24,16 @@ use axum::{
 use clap::{Parser, ValueEnum};
 use coda_legacy::CodaLegacy;
 use coda_linus64::CodaLinus64;
-use config::ConfigFile;
 use gateway::{
     AddProxyByEndpoint, AddProxyDevice, CONTROL_API_TOKEN_BYTES, CONTROL_API_TOKEN_FILE,
     ControlApiError, DEFAULT_CONFIG_DIR, NativeCommand, NativeCommandResult, SetProxyValue,
-    StaticIpv4Request, StaticIpv4Result, read_daemon_control_api_token,
+    StaticIpv4Request, StaticIpv4Result,
+    config::ConfigFile,
+    read_daemon_control_api_token,
+    startup::{
+        INSTANCE_HEADER, RunningGateway, STARTUP_REQUEST_ENV, StartupOptions, StartupRequest,
+        StartupStore,
+    },
 };
 use gateway_core::{
     Adapter, EndpointSetupError, Gateway, MacAddress, NativeCommandError, NativeDevice,
@@ -61,6 +64,8 @@ struct Args {
     #[arg(long)]
     log_proxy_startup: bool,
     #[arg(long, hide = true)]
+    managed_startup: bool,
+    #[arg(long, hide = true)]
     test_adapter: Option<TestAdapter>,
     #[arg(long, hide = true)]
     neighbour_table: Option<PathBuf>,
@@ -74,8 +79,55 @@ enum TestAdapter {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
     let args = Args::parse();
-    let file = ConfigFile::open(&args.config_dir)?;
+    let store = args.managed_startup.then(|| {
+        let runtime_dir = std::env::var_os("RUNTIME_DIRECTORY")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| args.config_dir.clone());
+        StartupStore::new(args.config_dir.clone(), runtime_dir)
+    });
+    let _runtime_lock = if store.is_some() {
+        fs::create_dir_all(&args.config_dir)?;
+        let lock = fs::File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(args.config_dir.join(".ocagwd-runtime.lock"))?;
+        lock.try_lock().map_err(io::Error::from)?;
+        Some(lock)
+    } else {
+        None
+    };
+    let (managed, options) = if let Some(store) = &store {
+        let request = if let Ok(request) = std::env::var(STARTUP_REQUEST_ENV) {
+            serde_json::from_str::<StartupRequest>(&request)?
+        } else {
+            store
+                .take_request()?
+                .map_or_else(|| StartupRequest::new(StartupOptions::default()), Ok)?
+        };
+        let defaults = store.defaults()?.overlay(request.options.clone());
+        (Some(request.instance), defaults)
+    } else {
+        (None, StartupOptions::default())
+    };
+    let options = options.overlay(StartupOptions {
+        port: args.port,
+        expose_lan: (args.expose_lan || args.loopback_only).then_some(args.expose_lan),
+        scan_targets: (!args.scan_target.is_empty()).then_some(args.scan_target),
+        log_proxy_startup: args.log_proxy_startup.then_some(true),
+        log_native_queue: args.log_native_queue.then_some(true),
+        ..StartupOptions::default()
+    });
+    let config_dir = options.config_dir(&args.config_dir);
+    let file = ConfigFile::open(&config_dir)?;
     let mut config = file.load()?;
+    let settings = options.resolve(&args.config_dir, &config);
+    if settings.linus64_scan_subnet.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this ocagwd build does not support --linus64-scan-subnet",
+        ));
+    }
     let proxy_config = ProxyConfig::new(
         config.gateway_name.clone(),
         config.proxy_port_min,
@@ -85,33 +137,17 @@ async fn main() -> io::Result<()> {
         Duration::from_millis(u64::from(config.idle_poll_interval_ms.get())),
     )?
     .with_pending_command_capacity(config.proxy_pending_command_capacity)?
-    .with_startup_logging(args.log_proxy_startup);
-    if let Some(port) = args.port {
-        config.control_api_port = port;
-    }
-    if args.expose_lan || args.loopback_only {
-        config.control_api_expose_lan = args.expose_lan;
-    }
-    let expose_lan = config.control_api_expose_lan;
-    let listen_ip = if expose_lan {
-        Ipv4Addr::UNSPECIFIED
-    } else {
-        Ipv4Addr::LOCALHOST
-    };
-    let token = load_or_create_control_api_token(&args.config_dir)?;
-    let listener = TcpListener::bind(SocketAddrV4::new(listen_ip, config.control_api_port)).await?;
+    .with_startup_logging(settings.log_proxy_startup);
+    let expose_lan = settings.expose_lan;
+    let token = load_or_create_control_api_token(&config_dir)?;
+    let listener = TcpListener::bind(settings.address()).await?;
     let shutdown = shutdown_signal()?;
-    let scan_targets = if args.scan_target.is_empty() {
-        config.scan_targets.clone()
-    } else {
-        args.scan_target
-    };
     let timeout = Duration::from_millis(u64::from(config.coda_legacy_reply_timeout_ms.get()));
     let linus64_timeout =
         Duration::from_millis(u64::from(config.coda_linus64_reply_timeout_ms.get()));
     let sq_timeout = Duration::from_millis(u64::from(config.allenheath_sq_reply_timeout_ms.get()));
     let mut built_in_adapters: Vec<Box<dyn Adapter>> = vec![
-        Box::new(CodaLegacy::new(scan_targets).with_reply_timeout(timeout)),
+        Box::new(CodaLegacy::new(settings.scan_targets.clone()).with_reply_timeout(timeout)),
         Box::new(CodaLinus64::new(linus64_timeout)),
         Box::new(AllenHeathSq::new(sq_timeout)),
     ];
@@ -125,7 +161,7 @@ async fn main() -> io::Result<()> {
             config.proxies = setups.clone();
             file.save(&config)
         })
-        .with_native_queue_logging(args.log_native_queue);
+        .with_native_queue_logging(settings.log_native_queue);
         if let Some(path) = args.neighbour_table {
             gateway = gateway.with_neighbour_table(path);
         }
@@ -165,6 +201,28 @@ async fn main() -> io::Result<()> {
             "ocagwd: warning: --expose-lan is for trusted networks only. The bearer token travels in cleartext HTTP."
         );
     }
+    let app = if let (Some(store), Some(instance)) = (store, managed) {
+        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+        store.publish(&RunningGateway {
+            instance: instance.clone(),
+            pid: std::process::id(),
+            address,
+            settings,
+        })?;
+        app.layer(middleware::from_fn(move |request, next: Next| {
+            let instance = instance.clone();
+            async move {
+                let mut response = next.run(request).await;
+                response.headers_mut().insert(
+                    INSTANCE_HEADER,
+                    instance.parse().expect("instance id is hexadecimal"),
+                );
+                response
+            }
+        }))
+    } else {
+        app
+    };
     println!("Control API listening on {}", listener.local_addr()?);
     let app = app.merge(web_ui::routes());
     let result = axum::serve(
