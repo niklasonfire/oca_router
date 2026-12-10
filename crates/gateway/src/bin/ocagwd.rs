@@ -122,6 +122,12 @@ async fn main() -> io::Result<()> {
     let file = ConfigFile::open(&config_dir)?;
     let mut config = file.load()?;
     let settings = options.resolve(&args.config_dir, &config);
+    if !args.managed_startup {
+        // Preserve the settings a standalone ocagwd historically saved with
+        // Proxy Devices. Managed launches resolve one-time flags separately.
+        config.control_api_port = settings.port;
+        config.control_api_expose_lan = settings.expose_lan;
+    }
     if settings.linus64_scan_subnet.is_some() {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
