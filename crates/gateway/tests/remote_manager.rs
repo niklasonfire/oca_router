@@ -120,11 +120,27 @@ fn management_requires_the_gateway_token_before_starting_the_daemon() {
 #[test]
 fn management_stays_authenticated_while_stopped_and_requires_confirmation() {
     let directory = tempfile::tempdir().unwrap();
+    let fail_status = directory.path().join("unresponsive");
     let cli = fixture_cli(
         directory.path(),
-        "#!/bin/sh\ncase \"$3\" in\nstatus|stop) echo '{\"status\":\"stopped\"}' ;;\nrestart) echo '{\"status\":\"running\"}' ;;\n*) exit 7 ;;\nesac\n",
+        r#"#!/bin/sh
+case "$3" in
+status)
+    if [ -e "$FAIL_STATUS" ]; then
+        echo "Control API is unresponsive" >&2
+        exit 1
+    fi
+    echo '{"status":"stopped"}'
+    ;;
+stop) echo '{"status":"stopped"}' ;;
+restart) echo '{"status":"running"}' ;;
+*) exit 7 ;;
+esac
+"#,
     );
-    let manager = Manager::start(directory.path(), manager_command(), &cli);
+    let mut command = manager_command();
+    command.env("FAIL_STATUS", &fail_status);
+    let manager = Manager::start(directory.path(), command, &cli);
     let auth = format!("Bearer {}", manager.token);
     let http = http();
     let base = format!("http://{}/management", manager.address);
@@ -162,6 +178,18 @@ fn management_stays_authenticated_while_stopped_and_requires_confirmation() {
         json!({"status": "stopped"})
     );
     assert_eq!(status(&auth).status(), StatusCode::OK);
+    fs::write(fail_status, "").unwrap();
+    let report: Value = status(&auth).body_mut().read_json().unwrap();
+    assert_eq!(report["status"], "unavailable");
+    assert!(
+        report["error"]
+            .as_str()
+            .unwrap()
+            .contains("Control API is unresponsive")
+    );
+    let cli_status = manager.remote(&["status"]);
+    assert!(!cli_status.status.success());
+    assert!(String::from_utf8_lossy(&cli_status.stderr).contains("Control API is unresponsive"));
 }
 
 #[test]

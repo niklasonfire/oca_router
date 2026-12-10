@@ -17,7 +17,7 @@ export type SessionInfo = {
   address: string;
   controlAddress: string | null;
   managed: boolean;
-  managerStatus: { status: "running" | "stopped"; instance?: string | null; settings?: StartupOptions } | null;
+  managerStatus: { status: "running" | "stopped" | "unavailable"; instance?: string | null; settings?: StartupOptions } | null;
   error: string | null;
 };
 
@@ -100,7 +100,7 @@ export function ManagementPanel({ selection, pending, onAction }: {
         </details>
         <div class="gateway-actions">
           <button type="button" disabled={pending || Boolean(confirmation)} onClick={() => onAction("status")}>Check status</button>
-          {active && <button type="submit" disabled={pending || Boolean(confirmation) || (running && !instance)}>{running ? "Restart Gateway" : "Start Gateway"}</button>}
+          {(running || active === "stopped") && <button type="submit" disabled={pending || Boolean(confirmation) || (running && !instance)}>{running ? "Restart Gateway" : "Start Gateway"}</button>}
           {running && <button type="button" disabled={pending || Boolean(confirmation) || !instance} onClick={() => setConfirmation({ action: "stop" })}>Stop Gateway</button>}
         </div>
       </form>

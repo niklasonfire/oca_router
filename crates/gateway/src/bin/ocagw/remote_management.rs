@@ -111,7 +111,17 @@ impl RemoteManagement<'_> {
             Some(self.token),
         )
         .call()?;
-        Ok(response_body(response)?.read_json()?)
+        let status: Value = response_body(response)?.read_json()?;
+        if operation == "status" && status["status"] == "unavailable" {
+            return Err(CliError {
+                code: 1,
+                message: status["error"]
+                    .as_str()
+                    .unwrap_or("Gateway state unavailable.")
+                    .to_owned(),
+            });
+        }
+        Ok(status)
     }
 
     fn post(&self, operation: &str, form: Value) -> Result<Value, CliError> {

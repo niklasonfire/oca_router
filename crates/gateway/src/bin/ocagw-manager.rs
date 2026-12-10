@@ -66,6 +66,19 @@ struct StartupForm {
 }
 
 impl StartupForm {
+    fn confirms_target(&self, operation: &str) -> bool {
+        let has_instance = self
+            .expected_instance
+            .as_deref()
+            .is_some_and(|id| !id.is_empty());
+        self.confirmed
+            && match (has_instance, self.expect_stopped) {
+                (true, false) => true,
+                (false, true) => operation == "restart",
+                _ => false,
+            }
+    }
+
     fn append_args(self, command: &mut Command) {
         if let Some(directory) = self.config_dir {
             command.arg("--config-dir").arg(directory);
@@ -176,16 +189,10 @@ async fn transition(
 ) -> Response {
     match operation.as_str() {
         "start" => run(management, "start", Some(form)).await,
-        "stop" | "restart"
-            if !form.confirmed
-                || (form.expected_instance.as_deref().is_none_or(str::is_empty)
-                    && !(operation == "restart" && form.expect_stopped)) =>
-        {
-            fail(
-                StatusCode::CONFLICT,
-                "Confirm this Gateway lifecycle action with the selected daemon state.".to_owned(),
-            )
-        }
+        "stop" | "restart" if !form.confirms_target(&operation) => fail(
+            StatusCode::CONFLICT,
+            "Confirm this Gateway lifecycle action with the selected daemon state.".to_owned(),
+        ),
         "stop"
             if (StartupForm {
                 confirmed: true,
@@ -233,6 +240,9 @@ async fn run(
     .await;
     match result {
         Ok(Ok(response)) => Json(response).into_response(),
+        Ok(Err(error)) if operation == "status" => {
+            Json(serde_json::json!({"status": "unavailable", "error": error})).into_response()
+        }
         Ok(Err(message)) => fail(StatusCode::SERVICE_UNAVAILABLE, message),
         Err(error) => fail(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }

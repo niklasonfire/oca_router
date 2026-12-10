@@ -90,6 +90,10 @@ fn resolve_managed(manager: Gateway) -> Result<Selection, String> {
     let status = manager.management_request("status", None)?;
     let resolved = match status["status"].as_str() {
         Some("stopped") => Ok(None),
+        Some("unavailable") => Err(status["error"]
+            .as_str()
+            .unwrap_or("Gateway state unavailable.")
+            .to_owned()),
         Some("running") => resolve_control(&manager, &status).map(Some),
         _ => {
             return Err(
