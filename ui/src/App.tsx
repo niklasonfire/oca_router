@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { ControlApiError, type ControlRequest, type ProxyDevice, listProxyDevices, sameOrigin } from "./control-api";
 
+import { EndpointSetupForm } from "./EndpointSetupForm";
+import { ScanPanel } from "./ScanPanel";
+
 type Overview =
   | { kind: "loading" }
   | { kind: "failed"; message: string; needsToken: boolean }
@@ -15,6 +18,8 @@ export function App({ request }: { request?: ControlRequest }) {
   }), [request, token]);
   const [overview, setOverview] = useState<Overview>({ kind: "loading" });
   const [revision, setRevision] = useState(0);
+
+  const refresh = () => setRevision((n) => n + 1);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -47,7 +52,7 @@ export function App({ request }: { request?: ControlRequest }) {
       <main>
         <div class="overview-heading">
           <h1>Device overview</h1>
-          <button type="button" disabled={overview.kind === "loading"} onClick={() => setRevision((n) => n + 1)}>
+          <button type="button" disabled={overview.kind === "loading"} onClick={refresh}>
             Refresh
           </button>
         </div>
@@ -79,6 +84,12 @@ export function App({ request }: { request?: ControlRequest }) {
           </section>
         )}
         {overview.kind === "ready" && overview.devices.length > 0 && <DeviceTable devices={overview.devices} />}
+        <ScanPanel
+          request={controlRequest}
+          devices={overview.kind === "ready" ? overview.devices : undefined}
+          onSetupComplete={refresh}
+        />
+        <EndpointSetupForm request={controlRequest} ready={overview.kind === "ready"} onSetupComplete={refresh} />
       </main>
     </>
   );
