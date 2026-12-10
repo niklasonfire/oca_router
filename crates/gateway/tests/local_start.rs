@@ -238,9 +238,20 @@ fn cli_starts_an_ephemeral_port_without_saving_one_time_overrides() {
         fs::Permissions::from_mode(0o444),
     )
     .unwrap();
-    let saved = execute(&["daemon", "settings", "--port", "12042", "--save-defaults"]);
+    let mut defaults = vec!["daemon", "settings", "--port", "12042", "--save-defaults"];
+    if cfg!(target_os = "linux") {
+        defaults.extend(["--linus64-scan-subnet", "127.73.32.0/29"]);
+    }
+    let saved = execute(&defaults);
     assert_eq!(saved["port"], 12042);
-    let status = execute(&["daemon", "start", "--port", "0", "--log-proxy-startup"]);
+    let mut start = vec!["daemon", "start", "--port", "0", "--log-proxy-startup"];
+    if cfg!(target_os = "linux") {
+        start.extend(["--linus64-scan-subnet", "127.73.32.8/29"]);
+    }
+    let status = execute(&start);
+    if cfg!(target_os = "linux") {
+        assert_eq!(status["settings"]["linus64_scan_subnet"], "127.73.32.8/29");
+    }
     let address: SocketAddr = status["address"].as_str().unwrap().parse().unwrap();
     assert_ne!(address.port(), 0);
     assert_ne!(address.port(), 12042);
@@ -256,6 +267,9 @@ fn cli_starts_an_ephemeral_port_without_saving_one_time_overrides() {
     let defaults = execute(&["daemon", "settings"]);
     assert_eq!(defaults["port"], 12042);
     assert_eq!(defaults["log_proxy_startup"], false);
+    if cfg!(target_os = "linux") {
+        assert_eq!(defaults["linus64_scan_subnet"], "127.73.32.0/29");
+    }
 }
 
 #[test]
@@ -287,17 +301,35 @@ fn startup_page_shows_effective_options_and_saves_explicit_defaults() {
     assert_eq!(defaults["address"], gateway.address.to_string());
     assert_eq!(defaults["expose_lan"], false);
 
+    let mut options = serde_json::json!({
+        "config_dir": gateway.config_dir(),
+        "port": 0,
+        "log_native_queue": true,
+    });
+    if cfg!(target_os = "linux") {
+        assert_eq!(defaults["linus64_scan_supported"], true);
+        let invalid = ureq::Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build()
+            .new_agent()
+            .post(format!("{origin}/start"))
+            .header("Origin", origin)
+            .send_json(serde_json::json!({
+                "options": {"linus64_scan_subnet": "127.73.33.1/29"},
+                "save_defaults": true,
+            }))
+            .unwrap();
+        assert_eq!(invalid.status(), 500);
+        assert!(!gateway.pid_file().exists());
+        options["linus64_scan_subnet"] = serde_json::json!("127.73.33.0/29");
+    }
+
     let result: serde_json::Value = http
         .post(format!("{origin}/start"))
         .header("Origin", origin)
-        .send_json(serde_json::json!({
-            "options": {
-                "config_dir": gateway.config_dir(),
-                "port": 0,
-                "log_native_queue": true,
-            },
-            "save_defaults": true,
-        }))
+        .send_json(serde_json::json!({"options": options, "save_defaults": true}))
         .unwrap()
         .body_mut()
         .read_json()
@@ -316,4 +348,7 @@ fn startup_page_shows_effective_options_and_saves_explicit_defaults() {
         .unwrap();
     assert_eq!(saved["log_native_queue"], true);
     assert_eq!(saved["config_dir"], gateway.config_dir().to_str().unwrap());
+    if cfg!(target_os = "linux") {
+        assert_eq!(saved["linus64_scan_subnet"], "127.73.33.0/29");
+    }
 }

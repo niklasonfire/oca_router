@@ -324,6 +324,20 @@ and what a successful recall replies. Verify the static-IP move, the
 retained MAC and OCP.1 port, and reconnection after restart. Check impedance
 excitation only with an operator-approved load and procedure.
 
+### Scan for LINUS6.4 amplifiers
+
+On Linux, optionally set **LINUS6.4 Scan subnet** in the local WebUI startup
+options or pass `ocagw daemon start --linus64-scan-subnet <network>/<prefix>`.
+Use a directly attached IPv4 network address with a prefix between /24 and
+/30. The Scan queries the usable host addresses on the selected interface over
+UDP port 6791. Run `ocagw scan` to see the candidates and
+`ocagw device add <MAC>` to set up a discovered Native Device.
+
+For a one-time Scan subnet, start without saving. Enable **Save as defaults**
+or pass `--save-defaults` to reuse the setting on future starts, including
+boot. A standalone `ocagwd` accepts its own `--linus64-scan-subnet` launch
+option and reads the `linus64_scan_subnet` field in `config.yaml`.
+
 ## Operate an Allen & Heath SQ
 
 Connect the Pi and the mixer to the same local IPv4 network. On the mixer,

@@ -1,6 +1,6 @@
 use oca_device::oca_types::ONo;
 use std::{
-    collections::{BTreeMap, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     future::Future,
     io,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
@@ -18,6 +18,7 @@ use crate::{
     PropertySample, PropertyValue, StaticIpv4Setting, WriteConfirmation,
     property_backing::ProxyPropertySource,
     transaction_queue::{Priority, Transaction, TransactionQueue},
+    usable_device_revision,
 };
 
 const INITIAL_REDISCOVERY_BACKOFF: Duration = Duration::from_secs(5);
@@ -44,6 +45,7 @@ pub(super) enum NativeRead {
 }
 
 pub(super) struct CompletedScan {
+    started_at: Instant,
     completed_at: Instant,
     endpoints: BTreeMap<MacAddress, Endpoint>,
 }
@@ -92,11 +94,13 @@ impl Gateway {
             pending.push(tokio::spawn(async move {
                 // Serialize this Adapter's results with rediscovery and Endpoint contact.
                 let mut cached = gateway.adapters[index].scan.lock().await;
-                let discovered = gateway.scan_adapter(index, &mut cached).await?;
+                let (started_at, discovered) = gateway.scan_adapter(index, &mut cached).await?;
                 let record = Arc::clone(&gateway);
-                tokio::task::spawn_blocking(move || record.record_scan(index, discovered))
-                    .await
-                    .map_err(io::Error::other)?
+                tokio::task::spawn_blocking(move || {
+                    record.record_scan(index, started_at, discovered)
+                })
+                .await
+                .map_err(io::Error::other)?
             }));
         }
         // An Adapter can run its Scan even while an earlier Adapter is identifying
@@ -119,37 +123,91 @@ impl Gateway {
     }
 
     async fn scan_adapter(
-        &self,
+        self: &Arc<Self>,
         index: usize,
         cached: &mut Option<CompletedScan>,
-    ) -> io::Result<Vec<DiscoveredDevice>> {
+    ) -> io::Result<(Instant, Vec<DiscoveredDevice>)> {
         let registered = &self.adapters[index];
+        let started_at = Instant::now();
         let result = registered.exchange(registered.adapter.scan()).await;
+        let endpoints = result
+            .as_ref()
+            .map(|devices| {
+                devices
+                    .iter()
+                    .map(|device| (device.device.mac, device.endpoint.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let endpoints = if result.is_ok() && registered.adapter.scan_verifies_candidates() {
+            let gateway = Arc::clone(self);
+            tokio::task::spawn_blocking(move || {
+                gateway.invalidate_scan_candidates(index, started_at, &endpoints);
+                endpoints
+            })
+            .await
+            .map_err(io::Error::other)?
+        } else {
+            endpoints
+        };
         *cached = Some(CompletedScan {
+            started_at,
             completed_at: Instant::now(),
-            endpoints: result
-                .as_ref()
-                .map(|devices| {
-                    devices
-                        .iter()
-                        .map(|device| (device.device.mac, device.endpoint.clone()))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            endpoints,
         });
-        result
+        result.map(|devices| (started_at, devices))
+    }
+
+    fn invalidate_scan_candidates(
+        &self,
+        index: usize,
+        started_at: Instant,
+        endpoints: &BTreeMap<MacAddress, Endpoint>,
+    ) {
+        let adapter = &self.adapters[index].adapter;
+        let _updates = self.proxy_updates.lock().unwrap();
+        let mut state = self.state.blocking_lock();
+        let unverified: Vec<_> = state
+            .devices
+            .iter()
+            .filter(|&(&mac, device)| {
+                device.adapter == index
+                    && adapter.scan_covers_endpoint(&device.endpoint)
+                    && state.scan_can_update(mac, started_at)
+                    && (endpoints.get(&mac) != Some(&device.endpoint)
+                        || !state.scan_can_use_endpoint(mac, &device.endpoint, started_at))
+            })
+            .map(|(&mac, _)| mac)
+            .collect();
+        for mac in unverified {
+            state.devices.get_mut(&mac).unwrap().eligible_for_mac_setup = false;
+        }
     }
 
     fn record_scan(
         &self,
         adapter: usize,
+        started_at: Instant,
         devices: Vec<DiscoveredDevice>,
     ) -> io::Result<Vec<NativeDevice>> {
-        let devices: BTreeMap<_, _> = devices
+        let mut devices: BTreeMap<_, _> = devices
             .into_iter()
             .map(|discovered| (discovered.device.mac, discovered))
             .collect();
         let _updates = self.proxy_updates.lock().unwrap();
+        let protected = {
+            let state = self.state.blocking_lock();
+            devices.retain(|&mac, discovered| {
+                state.scan_can_update(mac, started_at)
+                    && state.scan_can_use_endpoint(mac, &discovered.endpoint, started_at)
+            });
+            state
+                .devices
+                .keys()
+                .copied()
+                .filter(|&mac| !state.scan_can_update(mac, started_at))
+                .collect::<BTreeSet<_>>()
+        };
         self.remember_proxy_endpoints(
             devices
                 .iter()
@@ -157,7 +215,13 @@ impl Gateway {
         )?;
         let mut state = self.state.blocking_lock();
         for (&mac, device) in &mut state.devices {
-            if device.adapter == adapter && !devices.contains_key(&mac) {
+            if device.adapter == adapter
+                && !devices.contains_key(&mac)
+                && !protected.contains(&mac)
+                && self.adapters[adapter]
+                    .adapter
+                    .scan_covers_endpoint(&device.endpoint)
+            {
                 device.mark_unreachable();
             }
         }
@@ -171,6 +235,7 @@ impl Gateway {
                 let device = state.devices.get_mut(&mac).unwrap();
                 if device.adapter == adapter {
                     device.mark_reachable(&discovered.endpoint);
+                    device.eligible_for_mac_setup = true;
                 }
             } else {
                 let transactions = state.transaction_queue(mac);
@@ -186,12 +251,14 @@ impl Gateway {
                     mac,
                     KnownDevice {
                         model: discovered.device.model.clone(),
-                        device_revision: None,
+                        device_revision: usable_device_revision(discovered.revision),
                         status: discovered.device.status,
                         profile: discovered.profile,
                         reachable: true,
+                        eligible_for_mac_setup: true,
                         adapter,
                         endpoint: discovered.endpoint,
+                        last_static_ipv4_change: None,
                         settings: Default::default(),
                         session: None,
                         rediscovery_backoff: None,
@@ -286,6 +353,7 @@ impl Gateway {
                 let device = state.devices.get_mut(&mac).unwrap();
                 device.values.invalidate_all();
                 device.mark_reachable(destination);
+                device.last_static_ipv4_change = Some(Instant::now());
             }
             gateway
                 .remember_proxy_endpoints(std::iter::once((mac, operation.adapter, destination)))
@@ -775,7 +843,7 @@ impl Gateway {
             // A replyless command cannot distinguish successful delivery from a timeout.
             // Resolve its MAC before sending it once.
             let endpoint = match registered
-                .exchange(registered.adapter.probe(&endpoint, mac))
+                .exchange_at(&endpoint, registered.adapter.probe(&endpoint, mac))
                 .await
             {
                 Ok(()) => {
@@ -788,7 +856,7 @@ impl Gateway {
                 Err(error) => return Err(error),
             };
             return registered
-                .exchange(operation(endpoint.clone()))
+                .exchange_at(&endpoint, operation(endpoint.clone()))
                 .await
                 .map(|value| (value, endpoint));
         }
@@ -831,7 +899,7 @@ impl Gateway {
         endpoint: &Endpoint,
         exchange: impl Future<Output = io::Result<T>>,
     ) -> io::Result<T> {
-        let result = self.adapters[index].exchange(exchange).await;
+        let result = self.adapters[index].exchange_at(endpoint, exchange).await;
         // The Adapter could contact the Endpoint but could not establish the
         // configured peer. Invalidate its samples and let the next exchange retry.
         if let Err(error) = &result
@@ -899,10 +967,17 @@ impl Gateway {
             // start more Scans ahead of an explicit Scan waiting for this lock.
             (registered.scan.lock().await, false)
         };
-        if scans
-            .as_ref()
-            .is_none_or(|scan| scan.completed_at < failed_at)
-        {
+        let reusable = if let Some(scan) = scans.as_ref() {
+            scan.completed_at >= failed_at
+                && self
+                    .state
+                    .lock()
+                    .await
+                    .scan_can_update(mac, scan.started_at)
+        } else {
+            false
+        };
+        if !reusable {
             if !may_start_scan {
                 return Ok(None);
             }
@@ -915,11 +990,11 @@ impl Gateway {
                 eprintln!("Rediscovery Scan for Native Device {mac} failed: {error}");
             }
         }
-        let Some(endpoint) = scans
-            .as_ref()
-            .and_then(|scan| scan.endpoints.get(&mac))
-            .cloned()
-        else {
+        let Some((started_at, endpoint)) = scans.as_ref().and_then(|scan| {
+            scan.endpoints
+                .get(&mac)
+                .map(|endpoint| (scan.started_at, endpoint.clone()))
+        }) else {
             if poll.is_none() {
                 self.state
                     .lock()
@@ -943,7 +1018,10 @@ impl Gateway {
         tokio::task::spawn_blocking(move || {
             let _updates = gateway.proxy_updates.lock().unwrap();
             let state = gateway.state.blocking_lock();
-            if state.devices[&mac].adapter != index {
+            if state.devices[&mac].adapter != index
+                || !state.scan_can_update(mac, started_at)
+                || !state.scan_can_use_endpoint(mac, &endpoint, started_at)
+            {
                 return Ok(None);
             }
             let apply = poll
@@ -953,11 +1031,9 @@ impl Gateway {
             if apply {
                 gateway.remember_proxy_endpoints(std::iter::once((mac, index, &endpoint)))?;
                 let mut state = gateway.state.blocking_lock();
-                state
-                    .devices
-                    .get_mut(&mac)
-                    .unwrap()
-                    .mark_reachable(&endpoint);
+                let device = state.devices.get_mut(&mac).unwrap();
+                device.mark_reachable(&endpoint);
+                device.eligible_for_mac_setup = true;
             }
             Ok(Some(endpoint))
         })
@@ -967,6 +1043,33 @@ impl Gateway {
 }
 
 impl GatewayState {
+    // Checked under proxy_updates at publication, which also orders relocation
+    // admission and verification. Scan never waits for the relocating MAC's queue.
+    fn scan_can_update(&self, mac: MacAddress, started_at: Instant) -> bool {
+        !self.static_ipv4_in_progress(mac)
+            && self
+                .devices
+                .get(&mac)
+                .and_then(|device| device.last_static_ipv4_change)
+                .is_none_or(|changed| changed < started_at)
+    }
+
+    fn scan_can_use_endpoint(
+        &self,
+        mac: MacAddress,
+        endpoint: &Endpoint,
+        started_at: Instant,
+    ) -> bool {
+        !self.is_static_ipv4_destination(endpoint)
+            && !self.devices.iter().any(|(&other, device)| {
+                other != mac
+                    && &device.endpoint == endpoint
+                    && device
+                        .last_static_ipv4_change
+                        .is_some_and(|changed| changed >= started_at)
+            })
+    }
+
     pub(super) fn static_ipv4_in_progress(&self, mac: MacAddress) -> bool {
         self.static_ipv4_moves
             .get(&mac)

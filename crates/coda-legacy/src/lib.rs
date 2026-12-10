@@ -522,6 +522,7 @@ fn parse_discovery_reply(reply: &str, source: SocketAddr) -> Option<DiscoveredDe
         },
         endpoint: source.into(),
         profile: profile.ok(),
+        revision: None,
     })
 }
 

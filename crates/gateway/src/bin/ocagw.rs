@@ -328,11 +328,9 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
     }
 
     // A tree can wait for a Native timeout and address Scan on each mapped property.
-    let response_timeout = if matches!(args.command, Command::Device(DeviceOperation::Show { .. }))
-    {
-        Duration::from_secs(10)
-    } else {
-        Duration::from_secs(5)
+    let response_timeout = match args.command {
+        Command::Device(DeviceOperation::Show { .. }) | Command::Scan => Duration::from_secs(10),
+        _ => Duration::from_secs(5),
     };
     let client = Agent::config_builder()
         .proxy(None)

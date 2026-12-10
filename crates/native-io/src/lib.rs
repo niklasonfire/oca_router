@@ -6,6 +6,7 @@ mod interaction;
 mod stream_events;
 mod stream_interaction;
 mod transport;
+mod udp_scan;
 
 pub use codec::{Codec, TextLineCodec};
 pub use endpoint::Endpoint;
@@ -16,3 +17,4 @@ pub use stream_interaction::{
     StreamConfig, StreamEvent, StreamInteraction,
 };
 pub use transport::{TcpTransport, Transport, UdpTransport};
+pub use udp_scan::Ipv4UdpScan;

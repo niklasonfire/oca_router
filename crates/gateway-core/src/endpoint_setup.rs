@@ -9,6 +9,7 @@ use crate::{
     MacAddress, ProxyDevice, ProxyError, ReportedIdentity, neighbour_table,
     proxy_devices::validate_proxy_name,
     transaction_queue::{Priority, Transaction, TransactionQueue},
+    usable_device_revision,
 };
 
 #[derive(Debug)]
@@ -181,14 +182,14 @@ impl Gateway {
             drop(exclusive);
             let device = KnownDevice {
                 model,
-                device_revision: revision.filter(|value| {
-                    value.len() <= oca_device::oca_classes::storage::DEFAULT_TEXT_CAPACITY
-                }),
+                device_revision: usable_device_revision(revision),
                 status: DeviceStatus::Controllable,
                 profile: Some(profile),
                 reachable: !adapter.capabilities().push,
+                eligible_for_mac_setup: true,
                 adapter: index,
                 endpoint: peer,
+                last_static_ipv4_change: None,
                 settings,
                 session: None,
                 // Successful contact clears rediscovery backoff, as a Scan does.
@@ -451,6 +452,7 @@ mod tests {
                     },
                     endpoint: endpoint.clone(),
                     profile: Some(Arc::clone(&self.profile)),
+                    revision: None,
                 })
                 .collect())
         }

@@ -1,6 +1,7 @@
 mod channel;
 mod codec;
 mod controls;
+mod discovery;
 mod network;
 mod operations;
 mod profile;
@@ -10,10 +11,11 @@ mod switch;
 mod telemetry;
 
 use std::{
+    collections::BTreeMap,
     future::Future,
     io,
     net::{Ipv4Addr, SocketAddrV4},
-    sync::Arc,
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 
@@ -25,7 +27,10 @@ use gateway_core::{
 };
 use native_io::{Codec, Interaction, RequestReply, UdpTransport};
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::{
+    sync::Mutex as AsyncMutex,
+    time::{sleep, timeout},
+};
 
 use crate::{
     channel::{ChannelKind, ChannelProperty, ChannelValue},
@@ -38,6 +43,7 @@ use crate::{
     profile::{GAIN_STEPS_PER_DB, MODEL, PROFILE},
     switch::SwitchProperty,
 };
+pub use discovery::ScanSubnet;
 
 pub const DEFAULT_PORT: u16 = 6791;
 pub const DEFAULT_REPLY_TIMEOUT_MS: u32 = 200;
@@ -47,11 +53,42 @@ type LinusExchange = RequestReply<UdpTransport, JsonDatagramCodec>;
 
 pub struct CodaLinus64 {
     reply_timeout: Duration,
+    scan_subnet: Option<ScanSubnet>,
+    probe_gates: Mutex<BTreeMap<SocketAddrV4, Weak<AsyncMutex<()>>>>,
 }
 
 impl CodaLinus64 {
     pub fn new(reply_timeout: Duration) -> Self {
-        Self { reply_timeout }
+        Self {
+            reply_timeout,
+            scan_subnet: None,
+            probe_gates: Mutex::default(),
+        }
+    }
+
+    pub fn with_scan_subnet(mut self, subnet: Option<ScanSubnet>) -> Self {
+        self.scan_subnet = subnet;
+        self
+    }
+
+    fn probe_gate(&self, peer: SocketAddrV4) -> Arc<AsyncMutex<()>> {
+        let mut gates = self.probe_gates.lock().unwrap();
+        if let Some(gate) = gates.get(&peer).and_then(Weak::upgrade) {
+            return gate;
+        }
+        gates.retain(|_, gate| gate.strong_count() != 0);
+        let gate = Arc::default();
+        gates.insert(peer, Arc::downgrade(&gate));
+        gate
+    }
+
+    fn scan_peer(&self, endpoint: &Endpoint) -> Option<SocketAddrV4> {
+        let Endpoint::HostPort { host, port } = endpoint else {
+            return None;
+        };
+        let ip = host.parse().ok()?;
+        (*port == DEFAULT_PORT && self.scan_subnet?.contains(ip))
+            .then(|| SocketAddrV4::new(ip, *port))
     }
 
     async fn within_deadline<T>(
@@ -195,7 +232,7 @@ impl Adapter for CodaLinus64 {
 
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities {
-            discovery: false,
+            discovery: self.scan_subnet.is_some(),
             identity: true,
             push: false,
             poll: true,
@@ -227,7 +264,24 @@ impl Adapter for CodaLinus64 {
     }
 
     async fn scan(&self) -> io::Result<Vec<DiscoveredDevice>> {
-        Ok(Vec::new())
+        match self.scan_subnet {
+            Some(subnet) => timeout(discovery::SCAN_TIMEOUT, discovery::scan(self, subnet))
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "LINUS6.4 Scan timed out"))?,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn scan_probe_gate(&self, endpoint: &Endpoint) -> Option<Arc<AsyncMutex<()>>> {
+        self.scan_peer(endpoint).map(|peer| self.probe_gate(peer))
+    }
+
+    fn scan_covers_endpoint(&self, endpoint: &Endpoint) -> bool {
+        self.scan_peer(endpoint).is_some()
+    }
+
+    fn scan_verifies_candidates(&self) -> bool {
+        true
     }
 
     async fn probe(&self, endpoint: &Endpoint, mac: MacAddress) -> io::Result<()> {
@@ -569,10 +623,15 @@ fn decode_identity(reply: &Value) -> io::Result<ReportedIdentity> {
             "LINUS6.4 rejected identity request: {reply}"
         )));
     }
-    let mac = reply["hw_addr"]
+    let mac: MacAddress = reply["hw_addr"]
         .as_str()
         .and_then(|value| value.parse().ok())
         .ok_or_else(|| invalid_reply("LINUS6.4 identity reply has no valid hw_addr"))?;
+    if !mac.is_unicast() {
+        return Err(invalid_reply(
+            "LINUS6.4 hw_addr is not a unicast device MAC",
+        ));
+    }
     let model = reply["model"]
         .as_str()
         .filter(|model| !model.trim().is_empty())

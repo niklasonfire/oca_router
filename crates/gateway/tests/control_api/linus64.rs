@@ -95,6 +95,94 @@ async fn setup(gateway: &Gateway, socket: &UdpSocket) -> Value {
     proxy
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn scan_finds_and_sets_up_a_linus64_in_the_startup_subnet() {
+    let endpoint = "127.73.30.5:6791";
+    let amplifier = NativeSimulator::bind(endpoint.parse().unwrap(), MAC.parse().unwrap())
+        .await
+        .unwrap();
+    amplifier.controls().set_gain(1, -6.4).unwrap();
+    let outside = NativeSimulator::bind(
+        "127.73.30.9:6791".parse().unwrap(),
+        SUBSTITUTE_MAC.parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    let mut simulators = tokio::task::JoinSet::new();
+    simulators.spawn(amplifier.run());
+    simulators.spawn(outside.run());
+    let mut gateway = Gateway::start_with_args(
+        live_read_config(),
+        &["127.0.0.1:9".parse().unwrap()],
+        &["--linus64-scan-subnet", "127.73.30.0/29"],
+    )
+    .await;
+    assert_eq!(
+        json_output(&gateway.ocagw(&["scan"]).await),
+        json!([{"model": "LINUS6.4", "mac": MAC, "address": endpoint, "status": "controllable"}])
+    );
+    assert_eq!(
+        json_output(&gateway.ocagw(&["device", "list"]).await),
+        json!([])
+    );
+    let added = json_output(&gateway.ocagw(&["device", "add", MAC]).await);
+    assert_eq!(added["mac"], MAC);
+    assert_eq!(added["device_profile"], "LINUS6.4");
+    assert_eq!(
+        json_output(&gateway.ocagw(&["get", MAC, "Channel 1/Gain"]).await)["value"],
+        -6.4
+    );
+    gateway.daemon.kill().await.unwrap();
+    fs::write(
+        gateway.config.path().join("startup-defaults.json"),
+        r#"{"linus64_scan_subnet":"127.73.30.0/29"}"#,
+    )
+    .unwrap();
+    let boot = Gateway::start_with_args(
+        gateway.config,
+        &["127.0.0.1:9".parse().unwrap()],
+        &["--managed-startup"],
+    )
+    .await;
+    assert_eq!(
+        json_output(&boot.ocagw(&["scan"]).await)[0]["address"],
+        endpoint
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn subnet_scan_preserves_reachability_of_a_linus64_added_outside_it() {
+    let endpoint = "127.73.31.9:6791";
+    let amplifier = NativeSimulator::bind(endpoint.parse().unwrap(), MAC.parse().unwrap())
+        .await
+        .unwrap();
+    let mut simulators = tokio::task::JoinSet::new();
+    simulators.spawn(amplifier.run());
+
+    let config = live_read_config();
+    let path = config.path().join("config.yaml");
+    let content = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        format!("{content}linus64_scan_subnet: 127.73.31.0/29\n"),
+    )
+    .unwrap();
+    let gateway = Gateway::start_in(config, &["127.0.0.1:9".parse().unwrap()]).await;
+    let added = json_output(&gateway.ocagw(&add(endpoint)).await);
+    assert_eq!(added["reachable"], true);
+    assert_eq!(json_output(&gateway.ocagw(&["scan"]).await), json!([]));
+    let list = json_output(&gateway.ocagw(&["device", "list"]).await);
+    assert_eq!(list, json!([added]));
+
+    json_output(&gateway.ocagw(&["device", "remove", MAC]).await);
+    assert_eq!(json_output(&gateway.ocagw(&["scan"]).await), json!([]));
+    let restored = json_output(&gateway.ocagw(&["device", "add", MAC]).await);
+    assert_eq!(restored["mac"], MAC);
+    assert_eq!(restored["reachable"], true);
+}
+
 #[tokio::test]
 async fn endpoint_setup_uses_reported_mac_and_selects_the_profile() {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();

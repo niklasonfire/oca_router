@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 pub struct MacAddress([u8; 6]);
 
 impl MacAddress {
+    pub fn is_unicast(self) -> bool {
+        !self.is_zero() && self.0[0] & 1 == 0
+    }
+
     pub(crate) fn is_zero(self) -> bool {
         self.0 == [0; 6]
     }
