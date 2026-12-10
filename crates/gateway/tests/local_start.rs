@@ -1,0 +1,197 @@
+#![cfg(unix)]
+
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    net::{Ipv4Addr, SocketAddr, TcpListener},
+    os::unix::{fs::PermissionsExt, process::ExitStatusExt},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+
+use nix::{
+    sys::signal::{Signal, kill},
+    unistd::Pid,
+};
+
+struct LocalGateway {
+    directory: tempfile::TempDir,
+    address: SocketAddr,
+}
+
+impl LocalGateway {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("ocagw");
+        fs::copy(env!("CARGO_BIN_EXE_ocagw"), &executable).unwrap();
+        let wrapper = directory.path().join("ocagwd");
+        fs::write(
+            &wrapper,
+            "#!/bin/sh\nprintf '%s' \"$$\" > \"$TEST_DAEMON_PID\"\nexec \"$TEST_DAEMON\" \"$@\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        let address = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        Self { directory, address }
+    }
+
+    fn cli(&self) -> Command {
+        let mut command = Command::new(self.directory.path().join("ocagw"));
+        command
+            .arg("--address")
+            .arg(self.address.to_string())
+            .env("TEST_DAEMON", env!("CARGO_BIN_EXE_ocagwd"))
+            .env("TEST_DAEMON_PID", self.pid_file())
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY");
+        command
+    }
+
+    fn config_dir(&self) -> PathBuf {
+        self.directory.path().join("state")
+    }
+
+    fn pid_file(&self) -> PathBuf {
+        self.directory.path().join("pid")
+    }
+}
+
+impl Drop for LocalGateway {
+    fn drop(&mut self) {
+        if let Ok(pid) = fs::read_to_string(self.pid_file())
+            && let Ok(pid) = pid.parse::<i32>()
+        {
+            let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
+        }
+    }
+}
+
+#[test]
+fn cli_starts_a_detached_gateway_and_waits_for_the_control_api() {
+    let gateway = LocalGateway::new();
+    let output = gateway
+        .cli()
+        .args(["daemon", "start", "--config-dir"])
+        .arg(gateway.config_dir())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{} ({:?})",
+        String::from_utf8_lossy(&output.stderr),
+        output.status.signal()
+    );
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["status"], "running");
+    let agent = http_client();
+    let proxies: serde_json::Value = agent
+        .get(format!("http://{}/proxies", gateway.address))
+        .call()
+        .unwrap()
+        .body_mut()
+        .read_json()
+        .unwrap();
+    assert_eq!(proxies, serde_json::json!([]));
+}
+
+#[test]
+fn startup_page_waits_for_readiness_before_handing_off_to_the_overview() {
+    let gateway = LocalGateway::new();
+    let mut launcher = Launcher(
+        gateway
+            .cli()
+            .args(["ui", "--config-dir"])
+            .arg(gateway.config_dir())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut url = String::new();
+    BufReader::new(launcher.0.stdout.take().unwrap())
+        .read_line(&mut url)
+        .unwrap();
+    let url: serde_json::Value = serde_json::from_str(&url).unwrap();
+    let origin = url["url"].as_str().unwrap().trim_end_matches('/');
+    assert!(origin.starts_with("http://127.0.0.1:"), "{url:?}");
+    let http = http_client();
+    let page = http
+        .get(format!("{origin}/"))
+        .call()
+        .unwrap()
+        .body_mut()
+        .read_to_string()
+        .unwrap();
+    assert!(page.contains("Start Gateway"));
+    let bad_origin = http
+        .post(format!("{origin}/start"))
+        .header("Origin", "https://example.com")
+        .send_empty()
+        .unwrap_err();
+    assert!(matches!(bad_origin, ureq::Error::StatusCode(403)));
+    assert!(!gateway.pid_file().exists());
+
+    fs::create_dir_all(gateway.config_dir()).unwrap();
+    let config_file = gateway.config_dir().join("config.yaml");
+    fs::write(&config_file, "control_api_port: invalid\n").unwrap();
+    let mut failure = ureq::Agent::config_builder()
+        .proxy(None)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .new_agent()
+        .post(format!("{origin}/start"))
+        .header("Origin", origin)
+        .send_empty()
+        .unwrap();
+    assert_eq!(failure.status(), 500);
+    let failure: gateway::ControlApiError = failure.body_mut().read_json().unwrap();
+    assert!(
+        failure.error.contains("control_api_port"),
+        "{}",
+        failure.error
+    );
+    fs::remove_file(config_file).unwrap();
+
+    let result: serde_json::Value = http
+        .post(format!("{origin}/start"))
+        .header("Origin", origin)
+        .send_empty()
+        .unwrap()
+        .body_mut()
+        .read_json()
+        .unwrap();
+    let overview = format!("http://{}/ui/", gateway.address);
+    assert_eq!(result["overview"], overview);
+    drop(launcher);
+    assert!(
+        http.get(format!("http://{}/openapi.json", gateway.address))
+            .call()
+            .is_ok()
+    );
+
+    let output = gateway.cli().arg("ui").output().unwrap();
+    assert!(output.status.success());
+    let output: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output["url"], overview);
+}
+
+struct Launcher(Child);
+
+impl Drop for Launcher {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn http_client() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .new_agent()
+}
