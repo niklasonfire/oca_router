@@ -3,6 +3,7 @@ use std::{
     io::{self, Write},
     net::{Ipv4Addr, SocketAddrV4},
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -105,6 +106,14 @@ impl StartupRequest {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+struct PendingServiceStart {
+    // A one-time request must never change settings on a later boot.
+    boot_id: String,
+    expires_at: SystemTime,
+    request: StartupRequest,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct RunningGateway {
     pub instance: String,
@@ -133,15 +142,26 @@ impl StartupStore {
     }
 
     pub fn set_request(&self, request: &StartupRequest) -> io::Result<()> {
-        write_json(&self.request_path(), request, 0o644)
+        let pending = PendingServiceStart {
+            boot_id: current_boot_id()?,
+            expires_at: SystemTime::now() + Duration::from_secs(120),
+            request: request.clone(),
+        };
+        write_json(&self.request_path(), &pending, 0o644)
     }
 
     pub fn take_request(&self) -> io::Result<Option<StartupRequest>> {
-        let request = read_json(&self.request_path())?;
-        if request.is_some() {
-            self.clear_request()?;
+        let pending = read_json::<PendingServiceStart>(&self.request_path());
+        if matches!(pending, Ok(None)) {
+            return Ok(None);
         }
-        Ok(request)
+        self.clear_request()?;
+        let Some(pending) = pending? else {
+            return Ok(None);
+        };
+        let current =
+            pending.boot_id == current_boot_id()? && pending.expires_at > SystemTime::now();
+        Ok(current.then_some(pending.request))
     }
 
     pub fn clear_request(&self) -> io::Result<()> {
@@ -164,8 +184,12 @@ impl StartupStore {
     }
 
     fn request_path(&self) -> PathBuf {
-        self.runtime_dir.join("startup-request.json")
+        self.root.join("startup-request.json")
     }
+}
+
+fn current_boot_id() -> io::Result<String> {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id")
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
@@ -193,5 +217,12 @@ fn write_json(path: &Path, value: &impl Serialize, _mode: u32) -> io::Result<()>
     file.write_all(b"\n")?;
     file.as_file().sync_all()?;
     file.persist(path)?;
+    #[cfg(unix)]
+    if let Err(error) = fs::File::open(directory).and_then(|directory| directory.sync_all()) {
+        eprintln!(
+            "ocagw: warning: saved {} but could not sync its directory: {error}",
+            path.display()
+        );
+    }
     Ok(())
 }
