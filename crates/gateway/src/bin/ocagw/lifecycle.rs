@@ -198,7 +198,7 @@ impl LocalGateway {
         })
     }
 
-    fn runtime_records(&self) -> impl Iterator<Item = (RunningGateway, PathBuf)> + '_ {
+    fn runtime_sources(&self) -> Vec<(StartupStore, PathBuf)> {
         let mut sources = vec![(self.store.clone(), self.root.clone())];
         if !self.is_service() {
             let config_dirs = [
@@ -214,21 +214,25 @@ impl LocalGateway {
                 }
             }
         }
-        sources.into_iter().filter_map(|(store, root)| {
-            let record = store.runtime().ok().flatten()?;
-            let address = SocketAddr::V4(record.address);
-            if self
-                .selected_address()
-                .is_some_and(|requested| requested.port() != 0 && address != requested)
-                || self
-                    .target_config_dir
-                    .as_ref()
-                    .is_some_and(|directory| *directory != record.settings.config_dir)
-            {
-                return None;
-            }
-            Some((record, root))
-        })
+        sources
+    }
+
+    fn runtime_records(&self) -> impl Iterator<Item = (RunningGateway, PathBuf)> + '_ {
+        self.runtime_sources()
+            .into_iter()
+            .filter_map(|(store, root)| {
+                let record = store.runtime().ok().flatten()?;
+                self.matches_target(&record).then_some((record, root))
+            })
+    }
+
+    fn matches_target(&self, record: &RunningGateway) -> bool {
+        self.selected_address().is_none_or(|requested| {
+            requested.port() == 0 || SocketAddr::V4(record.address) == requested
+        }) && self
+            .target_config_dir
+            .as_ref()
+            .is_none_or(|directory| *directory == record.settings.config_dir)
     }
 
     fn target_address(&self, settings: &StartupSettings) -> SocketAddr {
@@ -247,7 +251,7 @@ impl LocalGateway {
     fn start_with(&self, options: StartupOptions, save: bool) -> io::Result<ReadyGateway> {
         let defaults = self.defaults()?.overlay(options.clone());
         let settings = self.resolve(&defaults)?;
-        if let Some(running) = self.running() {
+        if let DaemonStatus::Running { gateway: running } = self.status()? {
             if running.settings != settings && options != StartupOptions::default() {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
@@ -297,11 +301,51 @@ impl LocalGateway {
         Ok(running)
     }
 
-    pub(super) fn status(&self) -> DaemonStatus {
-        match self.running() {
-            Some(gateway) => DaemonStatus::Running { gateway },
-            None => DaemonStatus::Stopped,
+    pub(super) fn status(&self) -> io::Result<DaemonStatus> {
+        if let Some(gateway) = self.running() {
+            return Ok(DaemonStatus::Running { gateway });
         }
+        self.verify_inactive()?;
+        Ok(DaemonStatus::Stopped)
+    }
+
+    fn verify_inactive(&self) -> io::Result<()> {
+        if self.is_service() {
+            let state = self.service_state()?;
+            return if matches!(state.as_str(), "inactive" | "failed") {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!(
+                    "{SERVICE_UNIT} is {state}, but the selected Control API is unavailable"
+                )))
+            };
+        }
+        for (store, root) in self.runtime_sources() {
+            match Self::runtime_released(&root) {
+                Ok(true) => continue,
+                Err(error)
+                    if error.kind() == io::ErrorKind::PermissionDenied
+                        && root != self.root
+                        && self.target_config_dir.as_deref() != Some(&root)
+                        && self.initial.config_dir.as_deref() != Some(&root) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+                Ok(false) => {}
+            }
+            if let Some(record) = store.runtime()?
+                && !self.matches_target(&record)
+                && control_api_ready(record.address.into(), Some(&record.instance))
+            {
+                continue;
+            }
+            return Err(io::Error::other(format!(
+                "a Gateway at {} is active, but the selected Control API is unavailable",
+                root.display()
+            )));
+        }
+        Ok(())
     }
 
     pub(super) fn stop(&self, expected: Option<&str>) -> io::Result<DaemonStatus> {
@@ -344,22 +388,24 @@ impl LocalGateway {
         self.stop_current(expected)?;
         self.start_with(options, save).map_err(|error| {
             let state = match self.status() {
-                DaemonStatus::Running { .. } => "running",
-                DaemonStatus::Stopped => "stopped",
+                Ok(DaemonStatus::Running { .. }) => "running",
+                Ok(DaemonStatus::Stopped) => "stopped",
+                Err(_) => "unavailable",
             };
             io::Error::other(format!("Gateway is {state}. Restart failed: {error}"))
         })
     }
 
     fn stop_current(&self, expected: Option<&str>) -> io::Result<()> {
-        let Some(target) = self.running() else {
-            if expected.is_some() {
+        let target = match self.status()? {
+            DaemonStatus::Running { gateway } => gateway,
+            DaemonStatus::Stopped if expected.is_some() => {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "the selected Gateway is no longer running",
                 ));
             }
-            return Ok(());
+            DaemonStatus::Stopped => return Ok(()),
         };
         let Some(instance) = target.instance else {
             return Err(io::Error::new(
@@ -396,9 +442,17 @@ impl LocalGateway {
             }
         }
         let deadline = Instant::now() + READY_TIMEOUT;
-        while control_api_ready(target.address, None)
-            || !self.runtime_released(target.runtime_root.as_deref())?
-        {
+        loop {
+            let inactive = if self.is_service() {
+                matches!(self.service_state()?.as_str(), "inactive" | "failed")
+            } else if let Some(root) = target.runtime_root.as_deref() {
+                Self::runtime_released(root)?
+            } else {
+                false
+            };
+            if inactive && !control_api_ready(target.address, None) {
+                return Ok(());
+            }
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
@@ -407,16 +461,14 @@ impl LocalGateway {
             }
             thread::sleep(Duration::from_millis(100));
         }
-        Ok(())
     }
 
-    fn runtime_released(&self, root: Option<&Path>) -> io::Result<bool> {
-        let Some(root) = root.filter(|_| !self.is_service()) else {
-            return Ok(true);
+    fn runtime_released(root: &Path) -> io::Result<bool> {
+        let lock = match fs::File::open(root.join(".ocagwd-runtime.lock")) {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+            Err(error) => return Err(error),
         };
-        let lock = fs::OpenOptions::new()
-            .write(true)
-            .open(root.join(".ocagwd-runtime.lock"))?;
         match lock.try_lock() {
             Ok(()) => Ok(true),
             Err(std::fs::TryLockError::WouldBlock) => Ok(false),
@@ -478,6 +530,21 @@ impl LocalGateway {
                 "{error}. Check systemctl status {SERVICE_UNIT} and journalctl -u {SERVICE_UNIT}"
             ))
         })
+    }
+
+    fn service_state(&self) -> io::Result<String> {
+        let output = Command::new("systemctl")
+            .args(["show", "--property=ActiveState", "--value", SERVICE_UNIT])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| io::Error::other(format!("could not run systemctl: {error}")))?;
+        if !output.status.success() {
+            return Err(io::Error::other(format!(
+                "systemctl could not determine the state of {SERVICE_UNIT}: {}",
+                String::from_utf8_lossy(&output.stderr).trim(),
+            )));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     }
 
     fn systemctl(&self, operation: &str) -> io::Result<()> {
