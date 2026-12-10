@@ -150,6 +150,7 @@ async fn main() -> io::Result<()> {
         )
         .route("/native/{mac}/send", post(send_native))
         .route("/proxies/{mac}/static-ipv4", post(set_static_ipv4))
+        .fallback(|| async { StatusCode::NOT_FOUND })
         .with_state(Arc::clone(&gateway));
     let app = if expose_lan {
         app.layer(middleware::from_fn_with_state(
