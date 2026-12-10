@@ -1,3 +1,7 @@
+#[path = "ocagw/lifecycle.rs"]
+mod lifecycle;
+#[path = "ocagw/startup_ui.rs"]
+mod startup_ui;
 #[path = "ocagw/web_ui.rs"]
 mod web_ui;
 
@@ -49,8 +53,15 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Open the local Gateway WebUI
-    Ui,
+    /// Manage the local Gateway daemon
+    #[command(subcommand)]
+    Daemon(DaemonOperation),
+    /// Open the Gateway WebUI
+    Ui {
+        /// Development daemon configuration directory
+        #[arg(long, value_name = "DIR")]
+        config_dir: Option<PathBuf>,
+    },
     /// Manage the Control API bearer token
     #[command(subcommand)]
     Token(TokenOperation),
@@ -76,6 +87,16 @@ enum Command {
         /// A number, Boolean, Switch position name, or a JSON object or array
         #[arg(allow_negative_numbers = true)]
         value: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum DaemonOperation {
+    /// Start the local Gateway and wait for its Control API
+    Start {
+        /// Development daemon configuration directory
+        #[arg(long, value_name = "DIR")]
+        config_dir: Option<PathBuf>,
     },
 }
 
@@ -161,9 +182,10 @@ fn main() -> ExitCode {
     let mut command = Args::command();
     let mut matches = command.get_matches_mut();
     let token_from_env = matches.value_source("token") == Some(ValueSource::EnvVariable);
+    let address_is_default = matches.value_source("address") == Some(ValueSource::DefaultValue);
     let args = Args::from_arg_matches_mut(&mut matches)
         .unwrap_or_else(|error| error.format(&mut command).exit());
-    match run(args, token_from_env) {
+    match run(args, token_from_env, address_is_default) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("ocagw: {}", error.message);
@@ -172,10 +194,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: Args, token_from_env: bool) -> Result<(), CliError> {
+fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(), CliError> {
     if token_from_env
         && !args.address.ip().to_canonical().is_loopback()
-        && !matches!(args.command, Command::Token(_) | Command::Ui)
+        && !matches!(
+            args.command,
+            Command::Token(_) | Command::Daemon(_) | Command::Ui { .. }
+        )
     {
         eprintln!(
             "ocagw: warning: sending the OCAGW_TOKEN bearer token to {} over cleartext HTTP",
@@ -196,7 +221,25 @@ fn run(args: Args, token_from_env: bool) -> Result<(), CliError> {
         return Ok(());
     }
 
-    if let Command::Ui = args.command {
+    if let Command::Daemon(DaemonOperation::Start { config_dir }) = args.command {
+        let gateway = lifecycle::LocalGateway::new(args.address, address_is_default, config_dir)?;
+        if !json {
+            writeln!(out, "Waiting for the Control API at {}…", gateway.address)?;
+            out.flush()?;
+        }
+        gateway.start()?;
+        if json {
+            write_json(
+                &mut out,
+                &serde_json::json!({ "status": "running", "address": gateway.address }),
+            )?;
+        } else {
+            writeln!(out, "Gateway is running at {}.", gateway.address)?;
+        }
+        return Ok(());
+    }
+
+    if let Command::Ui { config_dir } = args.command {
         if !matches!(
             args.address.ip(),
             std::net::IpAddr::V4(Ipv4Addr::LOCALHOST)
@@ -208,15 +251,13 @@ fn run(args: Args, token_from_env: bool) -> Result<(), CliError> {
                     .into(),
             });
         }
-        let url = format!("http://{}/ui/", args.address);
-        if json {
-            write_json(&mut out, &serde_json::json!({ "url": url }))?;
+        drop(out);
+        let show = |url: &str| open_ui(url, json);
+        let gateway = lifecycle::LocalGateway::new(args.address, address_is_default, config_dir)?;
+        if gateway.is_ready() {
+            show(&format!("http://{}/ui/", gateway.address))?;
         } else {
-            writeln!(out, "{url}")?;
-        }
-        out.flush()?;
-        if let Err(error) = web_ui::open(&url) {
-            eprintln!("ocagw: could not open browser: {error}");
+            startup_ui::serve(gateway, show)?;
         }
         return Ok(());
     }
@@ -237,7 +278,9 @@ fn run(args: Args, token_from_env: bool) -> Result<(), CliError> {
     let base = format!("http://{}", args.address);
     let token = args.token.as_deref();
     let response = match &args.command {
-        Command::Token(_) | Command::Ui => unreachable!("local command"),
+        Command::Token(_) | Command::Daemon(_) | Command::Ui { .. } => {
+            unreachable!("local command handled above")
+        }
         Command::Scan => authorized(client.post(format!("{base}/scan")), token).send_empty()?,
         Command::Device(DeviceOperation::Add {
             mac: Some(mac),
@@ -325,7 +368,9 @@ fn run(args: Args, token_from_env: bool) -> Result<(), CliError> {
     let mut body = response_body(response)?;
 
     match args.command {
-        Command::Token(_) | Command::Ui => unreachable!("local command"),
+        Command::Token(_) | Command::Daemon(_) | Command::Ui { .. } => {
+            unreachable!("local command handled above")
+        }
         Command::Scan => {
             let devices: Vec<NativeDevice> = body.read_json()?;
             if json {
@@ -609,4 +654,18 @@ fn parse_settings(arguments: &[String]) -> Result<AdapterSettings, CliError> {
         }
     }
     Ok(settings)
+}
+
+fn open_ui(url: &str, json: bool) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    if json {
+        writeln!(out, "{}", serde_json::json!({ "url": url }))?;
+    } else {
+        writeln!(out, "{url}")?;
+    }
+    out.flush()?;
+    if let Err(error) = web_ui::open(url) {
+        eprintln!("ocagw: could not open browser: {error}");
+    }
+    Ok(())
 }
