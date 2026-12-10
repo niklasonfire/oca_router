@@ -52,3 +52,15 @@ Remote daemon management and Control API LAN exposure are independent.
 Enable Control API LAN access in the Gateway startup options if FOH
 should also manage devices after startup. Both services use cleartext
 HTTP on the LAN, so enable them only on a trusted network.
+
+To inspect or control the remote daemon from the FOH CLI, select the
+management service with `--management-address HOST[:PORT]` on a
+`daemon` operation. For example, with `OCAGW_TOKEN` set in the
+operator's environment:
+
+```sh
+ocagw --json daemon --management-address 192.168.1.20 status
+ocagw --json daemon --management-address 192.168.1.20 start --expose-lan
+ocagw --json daemon --management-address 192.168.1.20 restart --port 8080
+ocagw --json daemon --management-address 192.168.1.20 stop
+```

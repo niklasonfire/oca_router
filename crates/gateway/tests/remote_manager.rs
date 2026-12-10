@@ -135,7 +135,7 @@ fn management_stays_authenticated_while_stopped_and_requires_confirmation() {
     let transition = |operation, confirmed| {
         http.post(format!("{base}/{operation}"))
             .header("Authorization", &auth)
-            .send_json(serde_json::json!({"confirmed": confirmed}))
+            .send_json(serde_json::json!({"confirmed": confirmed, "expected_instance": "confirmed-instance"}))
             .unwrap()
     };
     assert_eq!(transition("restart", false).status(), StatusCode::CONFLICT);

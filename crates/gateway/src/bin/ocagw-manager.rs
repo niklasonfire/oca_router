@@ -49,7 +49,7 @@ struct Management {
     transitions: Arc<Mutex<()>>,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 struct StartupForm {
     config_dir: Option<PathBuf>,
@@ -61,6 +61,7 @@ struct StartupForm {
     linus64_scan_subnet: Option<String>,
     save_defaults: bool,
     confirmed: bool,
+    expected_instance: Option<String>,
 }
 
 impl StartupForm {
@@ -97,6 +98,9 @@ impl StartupForm {
         }
         if self.save_defaults {
             command.arg("--save-defaults");
+        }
+        if let Some(expected) = self.expected_instance {
+            command.arg(format!("--expected-instance={expected}"));
         }
     }
 }
@@ -168,17 +172,30 @@ async fn transition(
 ) -> Response {
     match operation.as_str() {
         "start" => run(management, "start", Some(form)).await,
-        "stop" | "restart" if !form.confirmed => fail(
-            StatusCode::CONFLICT,
-            "Confirm this Gateway lifecycle action before submitting it.".to_owned(),
-        ),
-        "stop" => run(management, "stop", None).await,
+        "stop" | "restart"
+            if !form.confirmed || form.expected_instance.as_deref().is_none_or(str::is_empty) =>
+        {
+            fail(
+                StatusCode::CONFLICT,
+                "Confirm this Gateway lifecycle action with the selected daemon instance."
+                    .to_owned(),
+            )
+        }
+        "stop"
+            if (StartupForm {
+                confirmed: true,
+                expected_instance: form.expected_instance.clone(),
+                ..StartupForm::default()
+            }) != form =>
+        {
+            fail(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "A stop request does not accept startup options.".to_owned(),
+            )
+        }
+        "stop" => run(management, "stop", Some(form)).await,
         "restart" => run(management, "restart", Some(form)).await,
-        "settings" if form.save_defaults => run(management, "settings", Some(form)).await,
-        "settings" => fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Set save_defaults to save startup settings.".to_owned(),
-        ),
+        "settings" => run(management, "settings", Some(form)).await,
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }

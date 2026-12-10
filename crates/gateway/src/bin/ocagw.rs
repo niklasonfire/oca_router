@@ -1,5 +1,7 @@
 #[path = "ocagw/lifecycle.rs"]
 mod lifecycle;
+#[path = "ocagw/remote_management.rs"]
+mod remote_management;
 #[path = "ocagw/startup_ui.rs"]
 mod startup_ui;
 #[path = "ocagw/web_ui.rs"]
@@ -53,9 +55,8 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Manage the local Gateway daemon
-    #[command(subcommand)]
-    Daemon(DaemonOperation),
+    /// Manage the local or remote Gateway daemon
+    Daemon(DaemonArgs),
     /// Open the Gateway WebUI
     Ui {
         /// Development daemon configuration directory
@@ -93,18 +94,36 @@ enum Command {
     },
 }
 
+#[derive(clap::Args)]
+struct DaemonArgs {
+    /// Address of the independently enabled remote management service
+    #[arg(long, global = true, value_name = "HOST[:PORT]")]
+    management_address: Option<String>,
+    #[command(subcommand)]
+    operation: DaemonOperation,
+}
+
 #[derive(Subcommand)]
 enum DaemonOperation {
     /// Start the local Gateway and wait for its Control API
     Start(StartupArgs),
     /// Stop the local Gateway and wait for shutdown
-    Stop(TargetConfig),
+    Stop {
+        #[command(flatten)]
+        target: TargetConfig,
+        /// Require that this Gateway instance is still running
+        #[arg(long)]
+        expected_instance: Option<String>,
+    },
     /// Restart with last effective options and apply any supplied overrides
     Restart {
         #[command(flatten)]
         target: TargetConfig,
         #[command(flatten)]
         options: StartupArgs,
+        /// Require that this Gateway instance is still running
+        #[arg(long)]
+        expected_instance: Option<String>,
     },
     /// Show the observed local Gateway state
     Status(TargetConfig),
@@ -289,9 +308,22 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
         return Ok(());
     }
 
-    if let Command::Daemon(operation) = args.command {
+    if let Command::Daemon(daemon) = args.command {
+        if let Some(address) = daemon.management_address {
+            let token = args.token.as_deref().ok_or_else(|| CliError {
+                code: 2,
+                message: "Remote management requires --token or OCAGW_TOKEN.".to_owned(),
+            })?;
+            let result = remote_management::run(&address, token, daemon.operation)?;
+            if json {
+                write_json(&mut out, &result)?;
+            } else {
+                writeln!(out, "{result:#}")?;
+            }
+            return Ok(());
+        }
         let mut gateway = lifecycle::LocalGateway::new(args.address, address_is_default, None)?;
-        match operation {
+        match daemon.operation {
             DaemonOperation::Start(options) => {
                 let save = options.save_defaults;
                 if !json {
@@ -301,19 +333,27 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
                 let gateway = gateway.start(options.into(), save)?;
                 write_daemon_status(&mut out, json, lifecycle::DaemonStatus::Running { gateway })?;
             }
-            DaemonOperation::Restart { target, options } => {
+            DaemonOperation::Restart {
+                target,
+                options,
+                expected_instance,
+            } => {
                 gateway.select_config_dir(target.target_config_dir)?;
                 let save = options.save_defaults;
                 if !json {
                     writeln!(out, "Restarting the local Gateway…")?;
                     out.flush()?;
                 }
-                let gateway = gateway.restart(options.into(), save, None)?;
+                let gateway =
+                    gateway.restart(options.into(), save, expected_instance.as_deref())?;
                 write_daemon_status(&mut out, json, lifecycle::DaemonStatus::Running { gateway })?;
             }
-            DaemonOperation::Stop(target) => {
+            DaemonOperation::Stop {
+                target,
+                expected_instance,
+            } => {
                 gateway.select_config_dir(target.target_config_dir)?;
-                let status = gateway.stop(None)?;
+                let status = gateway.stop(expected_instance.as_deref())?;
                 write_daemon_status(&mut out, json, status)?;
             }
             DaemonOperation::Status(target) => {

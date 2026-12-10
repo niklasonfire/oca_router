@@ -17,7 +17,7 @@ export type SessionInfo = {
   address: string;
   controlAddress: string | null;
   managed: boolean;
-  managerStatus: { status: "running" | "stopped"; settings?: StartupOptions } | null;
+  managerStatus: { status: "running" | "stopped"; instance?: string | null; settings?: StartupOptions } | null;
   error: string | null;
 };
 
@@ -37,6 +37,7 @@ export function ManagementPanel({ selection, pending, onAction }: {
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const active = selection.managerStatus?.status;
   const running = active === "running";
+  const instance = selection.managerStatus?.instance;
 
   useEffect(() => {
     let current = true;
@@ -99,8 +100,8 @@ export function ManagementPanel({ selection, pending, onAction }: {
         </details>
         <div class="gateway-actions">
           <button type="button" disabled={pending || Boolean(confirmation)} onClick={() => onAction("status")}>Check status</button>
-          {active && <button type="submit" disabled={pending || Boolean(confirmation)}>{running ? "Restart Gateway" : "Start Gateway"}</button>}
-          {running && <button type="button" disabled={pending || Boolean(confirmation)} onClick={() => setConfirmation({ action: "stop" })}>Stop Gateway</button>}
+          {active && <button type="submit" disabled={pending || Boolean(confirmation) || (running && !instance)}>{running ? "Restart Gateway" : "Start Gateway"}</button>}
+          {running && <button type="button" disabled={pending || Boolean(confirmation) || !instance} onClick={() => setConfirmation({ action: "stop" })}>Stop Gateway</button>}
         </div>
       </form>
       {confirmation && (
@@ -110,7 +111,7 @@ export function ManagementPanel({ selection, pending, onAction }: {
           <button type="button" onClick={() => {
             const { action, options } = confirmation;
             setConfirmation(undefined);
-            onAction(action, { ...options, confirmed: true });
+            onAction(action, { ...options, confirmed: true, expected_instance: instance });
           }}>{confirmation.action === "stop" ? "Confirm stop" : "Confirm restart"}</button>
         </div>
       )}
