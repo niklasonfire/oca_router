@@ -15,6 +15,8 @@ use nix::{
     unistd::Pid,
 };
 
+static TEST_GATEWAY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct LocalGateway {
     directory: tempfile::TempDir,
     address: SocketAddr,
@@ -72,6 +74,9 @@ impl Drop for LocalGateway {
 
 #[test]
 fn cli_starts_a_detached_gateway_and_waits_for_the_control_api() {
+    let _guard = TEST_GATEWAY
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let gateway = LocalGateway::new();
     let output = gateway
         .cli()
@@ -100,6 +105,9 @@ fn cli_starts_a_detached_gateway_and_waits_for_the_control_api() {
 
 #[test]
 fn startup_page_waits_for_readiness_before_handing_off_to_the_overview() {
+    let _guard = TEST_GATEWAY
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let gateway = LocalGateway::new();
     let mut launcher = Launcher(
         gateway
