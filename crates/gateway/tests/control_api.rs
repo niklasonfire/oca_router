@@ -246,6 +246,21 @@ async fn systemd_exec_start_serves_a_scan() {
     )
     .unwrap();
 
+    let request = config.path().join("startup-request.json");
+    fs::write(
+        &request,
+        serde_json::json!({
+            "boot_id": "previous-boot",
+            "expires_at": std::time::SystemTime::now() + Duration::from_secs(60),
+            "request": {
+                "instance": "previous-request",
+                "options": { "expose_lan": true, "scan_targets": [] }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
     // Use the built binary and a temporary systemd state directory for this process.
     let mut command = Command::new(env!("CARGO_BIN_EXE_ocagwd"));
     command.stdin(Stdio::null()).kill_on_drop(true);
@@ -257,6 +272,7 @@ async fn systemd_exec_start_serves_a_scan() {
         }
     }
     let gateway = Gateway::spawn(config, command).await;
+    assert!(!request.exists());
     assert!(gateway.address.ip().is_loopback());
     assert_eq!(json_output(&gateway.ocagw(&["scan"]).await)[0]["mac"], mac);
 }
