@@ -176,7 +176,11 @@ fn startup_page_waits_for_readiness_before_handing_off_to_the_overview() {
         .body_mut()
         .read_json()
         .unwrap();
-    let overview = format!("http://{}/ui/", gateway.address);
+    let overview = format!(
+        "http://{}/ui/?manage={}",
+        gateway.address,
+        origin.rsplit_once(':').unwrap().1
+    );
     assert_eq!(result["overview"], overview);
     drop(launcher);
     assert!(
@@ -185,10 +189,25 @@ fn startup_page_waits_for_readiness_before_handing_off_to_the_overview() {
             .is_ok()
     );
 
-    let output = gateway.cli().arg("ui").output().unwrap();
-    assert!(output.status.success());
-    let output: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(output["url"], overview);
+    let mut attached = Launcher(
+        gateway
+            .cli()
+            .arg("ui")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut output = String::new();
+    BufReader::new(attached.0.stdout.take().unwrap())
+        .read_line(&mut output)
+        .unwrap();
+    let output: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert!(
+        output["url"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("http://{}/ui/?manage=", gateway.address))
+    );
 }
 
 struct Launcher(Child);
@@ -293,8 +312,8 @@ fn startup_page_shows_effective_options_and_saves_explicit_defaults() {
         .read_json()
         .unwrap();
     let overview = result["overview"].as_str().unwrap();
-    assert!(!overview.contains(":0/ui/"));
-    let api = overview.strip_suffix("/ui/").unwrap();
+    let api = overview.split_once("/ui/").unwrap().0;
+    assert!(!api.ends_with(":0"));
     assert!(http.get(format!("{api}/openapi.json")).call().is_ok());
 
     let saved: serde_json::Value = http
@@ -306,4 +325,133 @@ fn startup_page_shows_effective_options_and_saves_explicit_defaults() {
         .unwrap();
     assert_eq!(saved["log_native_queue"], true);
     assert_eq!(saved["config_dir"], gateway.config_dir().to_str().unwrap());
+}
+
+#[test]
+fn cli_restarts_with_last_effective_options_and_can_apply_new_options() {
+    let gateway = LocalGateway::new();
+    let execute = |args: &[&str]| {
+        let output = gateway.cli().args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+
+    let initial = execute(&["daemon", "start", "--log-native-queue"]);
+    assert_eq!(initial["status"], "running");
+    let restarted = execute(&["daemon", "restart"]);
+    assert_eq!(restarted["address"], initial["address"]);
+    assert_eq!(restarted["settings"]["log_native_queue"], true);
+    assert_ne!(restarted["instance"], initial["instance"]);
+
+    let changed = execute(&[
+        "daemon",
+        "restart",
+        "--port",
+        "0",
+        "--log-native-queue=false",
+    ]);
+    assert_eq!(changed["settings"]["port"], 0);
+    assert_eq!(changed["settings"]["log_native_queue"], false);
+    let address = changed["address"].as_str().unwrap();
+    assert!(
+        http_client()
+            .get(format!("http://{address}/openapi.json"))
+            .call()
+            .is_ok()
+    );
+
+    // Select the changed API endpoint for subsequent commands.
+    let command = |operation: &str| {
+        let output = gateway
+            .cli()
+            .args(["daemon", operation, "--address", address])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(command("stop")["status"], "stopped");
+    assert_eq!(command("status")["status"], "stopped");
+    assert!(
+        http_client()
+            .get(format!("http://{address}/openapi.json"))
+            .call()
+            .is_err()
+    );
+}
+
+#[test]
+fn management_page_survives_stop_and_confirms_the_selected_gateway() {
+    let gateway = LocalGateway::new();
+    let mut launcher = Launcher(
+        gateway
+            .cli()
+            .arg("ui")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut line = String::new();
+    BufReader::new(launcher.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let url: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let origin = url["url"].as_str().unwrap().trim_end_matches('/');
+    let http = http_client();
+    let post = |operation: &str, data: serde_json::Value| {
+        http.post(format!("{origin}/{operation}"))
+            .header("Origin", origin)
+            .send_json(data)
+            .unwrap()
+            .body_mut()
+            .read_json::<serde_json::Value>()
+            .unwrap()
+    };
+    let get_status = || {
+        http.get(format!("{origin}/status"))
+            .call()
+            .unwrap()
+            .body_mut()
+            .read_json::<serde_json::Value>()
+            .unwrap()
+    };
+    assert_eq!(get_status()["status"], "stopped");
+    let started = post(
+        "start",
+        serde_json::json!({ "options": { "log_native_queue": true } }),
+    );
+    let instance = started["instance"].as_str().unwrap();
+    let restarted = post(
+        "restart",
+        serde_json::json!({
+            "expected_instance": instance,
+            "options": { "port": 0 },
+        }),
+    );
+    assert_eq!(restarted["status"], "running");
+    assert_eq!(restarted["settings"]["log_native_queue"], true);
+    assert_eq!(get_status()["instance"], restarted["instance"]);
+
+    let stale = http
+        .post(format!("{origin}/stop"))
+        .header("Origin", origin)
+        .send_json(serde_json::json!({ "expected_instance": instance }))
+        .unwrap_err();
+    assert!(matches!(stale, ureq::Error::StatusCode(409)));
+    assert_eq!(get_status()["status"], "running");
+    let stopped = post(
+        "stop",
+        serde_json::json!({ "expected_instance": restarted["instance"] }),
+    );
+    assert_eq!(stopped["status"], "stopped");
+    assert_eq!(get_status()["status"], "stopped");
+    assert!(http.get(format!("{origin}/")).call().is_ok());
 }

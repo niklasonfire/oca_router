@@ -1,4 +1,8 @@
-use std::{io, net::Ipv4Addr};
+use std::{
+    io,
+    net::{Ipv4Addr, SocketAddr},
+    sync::{Arc, RwLock},
+};
 
 use axum::{
     Json, Router,
@@ -8,16 +12,52 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
-
-use gateway::startup::StartupOptions;
 use serde::Deserialize;
 
-use super::lifecycle::LocalGateway;
+use gateway::startup::StartupOptions;
+
+use super::lifecycle::{DaemonStatus, LocalGateway, ReadyGateway};
 
 #[derive(Clone)]
-struct StartupPage {
-    gateway: LocalGateway,
-    authority: String,
+struct ManagementPage {
+    gateway: Arc<RwLock<LocalGateway>>,
+    listener: SocketAddr,
+}
+
+impl ManagementPage {
+    fn gateway(&self) -> LocalGateway {
+        self.gateway
+            .read()
+            .expect("management state poisoned")
+            .clone()
+    }
+
+    fn overview(&self, address: SocketAddr) -> String {
+        format!("http://{address}/ui/?manage={}", self.listener.port())
+    }
+
+    fn follow(&self, gateway: &ReadyGateway) {
+        self.gateway
+            .write()
+            .expect("management state poisoned")
+            .follow(gateway.address);
+    }
+
+    fn response(&self, status: DaemonStatus) -> Response {
+        let overview = match &status {
+            DaemonStatus::Running { gateway } => Some(self.overview(gateway.address)),
+            DaemonStatus::Stopped => None,
+        };
+        match serde_json::to_value(status) {
+            Ok(mut value) => {
+                if let Some(overview) = overview {
+                    value["overview"] = overview.into();
+                }
+                Json(value).into_response()
+            }
+            Err(error) => error_response(io::Error::other(error)),
+        }
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -26,31 +66,46 @@ pub(super) async fn serve(
     open: impl FnOnce(&str) -> io::Result<()>,
 ) -> io::Result<()> {
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-    let authority = listener.local_addr()?.to_string();
-    let url = format!("http://{authority}/");
+    let state = ManagementPage {
+        gateway: Arc::new(RwLock::new(gateway)),
+        listener: listener.local_addr()?,
+    };
+    let url = match state.gateway().running() {
+        Some(gateway) => state.overview(gateway.address),
+        None => format!("http://{}/", state.listener),
+    };
     open(&url)?;
-    let state = StartupPage { gateway, authority };
     let app = Router::new()
         .route("/", get(page))
         .route("/settings", get(settings))
+        .route("/status", get(status))
         .route("/start", post(start))
+        .route("/stop", post(stop))
+        .route("/restart", post(restart))
         .with_state(state.clone())
-        .layer(middleware::from_fn_with_state(state, require_local_host));
+        .layer(middleware::from_fn_with_state(state, require_local_browser));
     axum::serve(listener, app).await
 }
 
-async fn require_local_host(
-    State(state): State<StartupPage>,
+async fn require_local_browser(
+    State(state): State<ManagementPage>,
     request: Request,
     next: Next,
 ) -> Response {
-    if single_header(request.headers(), header::HOST) != Some(state.authority.as_str())
+    let authority = state.listener.to_string();
+    if single_header(request.headers(), header::HOST) != Some(authority.as_str())
         || request
             .uri()
             .authority()
-            .is_some_and(|host| host.as_str() != state.authority)
+            .is_some_and(|host| host.as_str() != authority)
     {
         return StatusCode::MISDIRECTED_REQUEST.into_response();
+    }
+    if request.method() == axum::http::Method::POST
+        && single_header(request.headers(), header::ORIGIN)
+            != Some(format!("http://{authority}").as_str())
+    {
+        return StatusCode::FORBIDDEN.into_response();
     }
     next.run(request).await
 }
@@ -74,19 +129,28 @@ async fn page() -> impl IntoResponse {
     )
 }
 
-async fn settings(State(state): State<StartupPage>) -> Response {
+async fn settings(State(state): State<ManagementPage>) -> Response {
     match tokio::task::spawn_blocking(move || {
-        let settings = state.gateway.settings(StartupOptions::default())?;
+        let gateway = state.gateway();
+        let settings = gateway.settings(StartupOptions::default())?;
         let mut details = serde_json::to_value(&settings)?;
         details["address"] = serde_json::to_value(settings.address())?;
-        details["linus64_scan_supported"] = state.gateway.supports_linus64_scan_subnet().into();
+        details["linus64_scan_supported"] = gateway.supports_linus64_scan_subnet().into();
         Ok::<_, io::Error>(details)
     })
     .await
     {
         Ok(Ok(details)) => Json(details).into_response(),
         Ok(Err(error)) => error_response(error),
-        Err(error) => error_response(error),
+        Err(error) => error_response(io::Error::other(error)),
+    }
+}
+
+async fn status(State(state): State<ManagementPage>) -> Response {
+    let gateway = state.gateway();
+    match tokio::task::spawn_blocking(move || gateway.status()).await {
+        Ok(status) => state.response(status),
+        Err(error) => error_response(io::Error::other(error)),
     }
 }
 
@@ -97,32 +161,71 @@ struct StartForm {
     save_defaults: bool,
 }
 
-async fn start(
-    State(state): State<StartupPage>,
-    headers: HeaderMap,
-    form: Option<Json<StartForm>>,
-) -> Response {
-    let origin = format!("http://{}", state.authority);
-    if single_header(&headers, header::ORIGIN) != Some(origin.as_str()) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
+#[derive(Deserialize)]
+struct StopForm {
+    expected_instance: String,
+}
+
+#[derive(Deserialize)]
+struct RestartForm {
+    expected_instance: String,
+    #[serde(default)]
+    options: StartupOptions,
+    #[serde(default)]
+    save_defaults: bool,
+}
+
+async fn start(State(state): State<ManagementPage>, form: Option<Json<StartForm>>) -> Response {
     let form = form.map(|Json(form)| form).unwrap_or_default();
+    let gateway = state.gateway();
     let result =
-        tokio::task::spawn_blocking(move || state.gateway.start(form.options, form.save_defaults))
-            .await;
-    match result {
-        Ok(Ok(running)) => Json(serde_json::json!({
-            "overview": format!("http://{}/ui/", running.address)
-        }))
-        .into_response(),
+        tokio::task::spawn_blocking(move || gateway.start(form.options, form.save_defaults)).await;
+    ready_response(state, result)
+}
+
+async fn stop(State(state): State<ManagementPage>, Json(form): Json<StopForm>) -> Response {
+    let gateway = state.gateway();
+    match tokio::task::spawn_blocking(move || gateway.stop(Some(&form.expected_instance))).await {
+        Ok(Ok(status)) => state.response(status),
         Ok(Err(error)) => error_response(error),
-        Err(error) => error_response(error),
+        Err(error) => error_response(io::Error::other(error)),
     }
 }
 
-fn error_response(error: impl std::fmt::Display) -> Response {
+async fn restart(State(state): State<ManagementPage>, Json(form): Json<RestartForm>) -> Response {
+    let gateway = state.gateway();
+    let result = tokio::task::spawn_blocking(move || {
+        gateway.restart(
+            form.options,
+            form.save_defaults,
+            Some(&form.expected_instance),
+        )
+    })
+    .await;
+    ready_response(state, result)
+}
+
+fn ready_response(
+    state: ManagementPage,
+    result: Result<io::Result<ReadyGateway>, tokio::task::JoinError>,
+) -> Response {
+    match result {
+        Ok(Ok(gateway)) => {
+            state.follow(&gateway);
+            state.response(DaemonStatus::Running { gateway })
+        }
+        Ok(Err(error)) => error_response(error),
+        Err(error) => error_response(io::Error::other(error)),
+    }
+}
+
+fn error_response(error: io::Error) -> Response {
+    let status = match error.kind() {
+        io::ErrorKind::AlreadyExists => StatusCode::CONFLICT,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
     (
-        StatusCode::INTERNAL_SERVER_ERROR,
+        status,
         Json(gateway::ControlApiError {
             error: error.to_string(),
         }),

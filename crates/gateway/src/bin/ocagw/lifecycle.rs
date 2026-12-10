@@ -11,9 +11,10 @@ use std::{
 use gateway::{
     DEFAULT_CONFIG_DIR,
     config::Config,
+    read_control_api_token,
     startup::{
-        INSTANCE_HEADER, RunningGateway, SERVICE_RUNTIME_DIR, STARTUP_REQUEST_ENV, StartupOptions,
-        StartupRequest, StartupSettings, StartupStore,
+        INSTANCE_HEADER, RunningGateway, SERVICE_RUNTIME_DIR, SHUTDOWN_PATH, STARTUP_REQUEST_ENV,
+        StartupOptions, StartupRequest, StartupSettings, StartupStore,
     },
 };
 use serde::Serialize;
@@ -28,6 +29,7 @@ pub(super) struct LocalGateway {
     root: PathBuf,
     store: StartupStore,
     requested_address: Option<SocketAddr>,
+    followed_address: Option<SocketAddr>,
     initial: StartupOptions,
     backend: Backend,
 }
@@ -41,7 +43,18 @@ enum Backend {
 #[derive(Serialize)]
 pub(super) struct ReadyGateway {
     pub(super) address: SocketAddr,
-    settings: StartupSettings,
+    pub(super) instance: Option<String>,
+    pub(super) settings: StartupSettings,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub(super) enum DaemonStatus {
+    Running {
+        #[serde(flatten)]
+        gateway: ReadyGateway,
+    },
+    Stopped,
 }
 
 impl LocalGateway {
@@ -80,6 +93,7 @@ impl LocalGateway {
             root,
             store,
             requested_address: (!address_is_default).then_some(address),
+            followed_address: None,
             initial,
             backend,
         })
@@ -143,20 +157,34 @@ impl LocalGateway {
             })
     }
 
+    pub(super) fn follow(&mut self, address: SocketAddr) {
+        self.followed_address = Some(address);
+    }
+
+    fn selected_address(&self) -> Option<SocketAddr> {
+        self.followed_address.or(self.requested_address)
+    }
+
     pub(super) fn running(&self) -> Option<ReadyGateway> {
         if let Some(running) = self.managed_running() {
             return Some(ready(running));
         }
         let settings = self.settings(StartupOptions::default()).ok()?;
-        let address = self.target_address(&settings);
-        control_api_ready(address, None).then_some(ReadyGateway { address, settings })
+        let address = self
+            .followed_address
+            .unwrap_or_else(|| self.target_address(&settings));
+        control_api_ready(address, None).then_some(ReadyGateway {
+            address,
+            instance: None,
+            settings,
+        })
     }
 
     fn managed_running(&self) -> Option<RunningGateway> {
         let record = self.store.runtime().ok().flatten()?;
         let address = SocketAddr::V4(record.address);
         if self
-            .requested_address
+            .selected_address()
             .is_some_and(|requested| requested.port() != 0 && address != requested)
             || !control_api_ready(address, Some(&record.instance))
         {
@@ -174,11 +202,11 @@ impl LocalGateway {
 
     pub(super) fn start(&self, overrides: StartupOptions, save: bool) -> io::Result<ReadyGateway> {
         let options = self.options(overrides)?;
-        let _lock = if self.is_service() && options == StartupOptions::default() && !save {
-            None
-        } else {
-            Some(self.lock()?)
-        };
+        let _lock = self.operation_lock()?;
+        self.start_with(options, save)
+    }
+
+    fn start_with(&self, options: StartupOptions, save: bool) -> io::Result<ReadyGateway> {
         let defaults = self.defaults()?.overlay(options.clone());
         let settings = self.resolve(&defaults)?;
         if let Some(running) = self.running() {
@@ -231,6 +259,148 @@ impl LocalGateway {
         Ok(running)
     }
 
+    pub(super) fn status(&self) -> DaemonStatus {
+        match self.running() {
+            Some(gateway) => DaemonStatus::Running { gateway },
+            None => DaemonStatus::Stopped,
+        }
+    }
+
+    pub(super) fn stop(&self, expected: Option<&str>) -> io::Result<DaemonStatus> {
+        let _lock = self.operation_lock()?;
+        self.stop_current(expected)?;
+        Ok(DaemonStatus::Stopped)
+    }
+
+    pub(super) fn restart(
+        &self,
+        overrides: StartupOptions,
+        save: bool,
+        expected: Option<&str>,
+    ) -> io::Result<ReadyGateway> {
+        let _lock = self.operation_lock()?;
+        let running = self.running();
+        let latest = self.store.runtime()?;
+        let base = running
+            .as_ref()
+            .and_then(|running| running.instance.as_ref().map(|_| &running.settings))
+            .or_else(|| {
+                latest
+                    .as_ref()
+                    .filter(|last| {
+                        self.selected_address().is_none_or(|address| {
+                            address.port() == 0 || address == SocketAddr::V4(last.address)
+                        })
+                    })
+                    .map(|last| &last.settings)
+            })
+            .map(StartupSettings::as_options)
+            .map(Ok)
+            .unwrap_or_else(|| self.options(StartupOptions::default()))?;
+        let mut overrides = overrides;
+        overrides.config_dir = overrides.config_dir.map(std::path::absolute).transpose()?;
+        let options = base.overlay(overrides);
+        // Validate edits before disconnecting Controllers.
+        let effective = self.resolve(&self.defaults()?.overlay(options.clone()))?;
+        if effective.linus64_scan_subnet.is_some() && !self.supports_linus64_scan_subnet() {
+            return Err(unsupported_linus64());
+        }
+        let options =
+            if self.is_service() && !save && effective == self.settings(StartupOptions::default())?
+            {
+                StartupOptions::default()
+            } else {
+                options
+            };
+        self.stop_current(expected)?;
+        self.start_with(options, save).map_err(|error| {
+            let state = match self.status() {
+                DaemonStatus::Running { .. } => "running",
+                DaemonStatus::Stopped => "stopped",
+            };
+            io::Error::other(format!("Gateway is {state}. Restart failed: {error}"))
+        })
+    }
+
+    fn stop_current(&self, expected: Option<&str>) -> io::Result<()> {
+        let Some(target) = self.running() else {
+            if expected.is_some() {
+                return Err(io::Error::other(
+                    "the selected Gateway is no longer running",
+                ));
+            }
+            return Ok(());
+        };
+        let Some(instance) = target.instance else {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "stop this Gateway using the process manager that launched it",
+            ));
+        };
+        if expected.is_some_and(|expected| expected != instance) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "the Gateway changed before confirmation. Review the current target",
+            ));
+        }
+        if self.is_service() {
+            self.systemctl("stop")?;
+        } else {
+            let token = read_control_api_token(&target.settings.config_dir)?;
+            let response = Agent::config_builder()
+                .proxy(None)
+                .max_redirects(0)
+                .timeout_global(Some(Duration::from_secs(5)))
+                .build()
+                .new_agent()
+                .post(format!("http://{}{}", target.address, SHUTDOWN_PATH))
+                .header("Authorization", format!("Bearer {token}"))
+                .header(INSTANCE_HEADER, &instance)
+                .send_empty()
+                .map_err(io::Error::other)?;
+            if response.status() != StatusCode::ACCEPTED {
+                return Err(io::Error::other(format!(
+                    "the Gateway rejected the shutdown request ({})",
+                    response.status()
+                )));
+            }
+        }
+        let deadline = Instant::now() + READY_TIMEOUT;
+        while control_api_ready(target.address, None) || !self.runtime_released()? {
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("Gateway at {} did not finish shutting down", target.address),
+                ));
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    }
+
+    fn runtime_released(&self) -> io::Result<bool> {
+        if self.is_service() {
+            return Ok(true);
+        }
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .open(self.root.join(".ocagwd-runtime.lock"))?;
+        match lock.try_lock() {
+            Ok(()) => Ok(true),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+            Err(error) => Err(io::Error::from(error)),
+        }
+    }
+
+    fn operation_lock(&self) -> io::Result<Option<fs::File>> {
+        match self.lock() {
+            Err(error) if self.is_service() && error.kind() == io::ErrorKind::PermissionDenied => {
+                Ok(None)
+            }
+            result => result.map(Some),
+        }
+    }
+
     fn is_service(&self) -> bool {
         matches!(self.backend, Backend::SystemService)
     }
@@ -251,22 +421,27 @@ impl LocalGateway {
         request: Option<&StartupRequest>,
         settings: StartupSettings,
     ) -> io::Result<ReadyGateway> {
-        let output = Command::new("systemctl")
-            .args(["--no-ask-password", "start", SERVICE_UNIT])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| io::Error::other(format!("could not run systemctl: {error}")))?;
-        if !output.status.success() {
-            return Err(io::Error::other(format!(
-                "systemctl could not start {SERVICE_UNIT}: {}",
-                String::from_utf8_lossy(&output.stderr).trim(),
-            )));
-        }
+        self.systemctl("start")?;
         self.wait_until_ready(None, request, settings).map_err(|error| {
             io::Error::other(format!(
                 "{error}. Check systemctl status {SERVICE_UNIT} and journalctl -u {SERVICE_UNIT}"
             ))
         })
+    }
+
+    fn systemctl(&self, operation: &str) -> io::Result<()> {
+        let output = Command::new("systemctl")
+            .args(["--no-ask-password", operation, SERVICE_UNIT])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| io::Error::other(format!("could not run systemctl: {error}")))?;
+        if !output.status.success() {
+            return Err(io::Error::other(format!(
+                "systemctl could not {operation} {SERVICE_UNIT}: {}",
+                String::from_utf8_lossy(&output.stderr).trim(),
+            )));
+        }
+        Ok(())
     }
 
     fn start_development(
@@ -340,7 +515,11 @@ impl LocalGateway {
                 return Ok(ready(running));
             }
             if request.is_none() && control_api_ready(address, None) {
-                return Ok(ReadyGateway { address, settings });
+                return Ok(ReadyGateway {
+                    address,
+                    instance: None,
+                    settings,
+                });
             }
             if let Some(child) = child.as_deref_mut()
                 && let Some(status) = child.try_wait()?
@@ -363,6 +542,7 @@ impl LocalGateway {
 fn ready(running: RunningGateway) -> ReadyGateway {
     ReadyGateway {
         address: SocketAddr::V4(running.address),
+        instance: Some(running.instance),
         settings: running.settings,
     }
 }

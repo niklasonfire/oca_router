@@ -108,3 +108,8 @@ tbody th { font-weight: 450; }
   padding: 8px 12px;
   font: inherit;
 }
+
+.gateway-management {
+  color: inherit;
+  margin-inline-start: auto;
+}
