@@ -16,7 +16,7 @@ pub fn routes() -> Router {
         .route("/ui", get(|| async { Redirect::permanent("/ui/") }))
         .route("/ui/", get(index))
         .route("/ui/{*path}", get(static_asset))
-        .layer(middleware::from_fn(local_browser_only))
+        .route_layer(middleware::from_fn(local_browser_only))
 }
 
 async fn local_browser_only(
