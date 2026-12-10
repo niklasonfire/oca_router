@@ -1,12 +1,14 @@
 #[path = "ocagwd/config.rs"]
 mod config;
+#[path = "ocagwd/web_ui.rs"]
+mod web_ui;
 
 use std::{
     fmt::Write as _,
     fs,
     future::Future,
     io::{self, Write},
-    net::{Ipv4Addr, SocketAddrV4},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -163,9 +165,13 @@ async fn main() -> io::Result<()> {
         );
     }
     println!("Control API listening on {}", listener.local_addr()?);
-    let result = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await;
+    let app = app.merge(web_ui::routes());
+    let result = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await;
     polling.abort();
     tokio::task::spawn_blocking(move || gateway.shutdown())
         .await
