@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "preact/hooks";
+import type { GatewayIdentity } from "./gateway-servers";
 
 type StartupOptions = {
   config_dir: string;
@@ -17,7 +18,12 @@ export type SessionInfo = {
   address: string;
   controlAddress: string | null;
   managed: boolean;
-  managerStatus: { status: "running" | "stopped" | "unavailable"; instance?: string | null; settings?: StartupOptions } | null;
+  managerStatus: {
+    status: "running" | "stopped" | "unavailable";
+    instance?: string | null;
+    settings?: StartupOptions;
+    identity?: GatewayIdentity;
+  } | null;
   error: string | null;
 };
 

@@ -29,6 +29,21 @@ whether the daemon is running and whether its Control API is accessible from
 FOH. The device overview opens in the same window when the Control API is
 ready. Confirm a stop or restart to interrupt the running Gateway.
 
+## Discover and remember Gateway servers
+
+When [advertising is enabled](../../packaging/README.md#advertise-a-management-server),
+FOH lists the server by name and management address. Select the address, then
+enter the Gateway token and connect. After authentication, FOH remembers the
+server name, identity, and address. The token stays in the active window
+session. If the server is later discovered at a different address, FOH
+offers that address for a new authenticated connection.
+
+A missing advertisement leaves the remembered address available for manual
+connection. FOH can confirm that a Gateway daemon is stopped only after
+authenticating to the server's management service. Enter an address manually
+when multicast discovery is unavailable or the server is on a different
+network.
+
 ## Build on Linux
 
 Install the [Tauri Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux),

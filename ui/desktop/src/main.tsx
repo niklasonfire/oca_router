@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { App } from "../../src/App";
 import type { ControlRequest } from "../../src/control-api";
 import { ManagementPanel, type SessionInfo } from "./management";
+import { GatewayServers, rememberServer } from "./gateway-servers";
 import "../../src/style.css";
 import "./style.css";
 
@@ -28,6 +29,7 @@ function Desktop() {
   const [selection, setSelection] = useState<SessionInfo | null>();
   const [mode, setMode] = useState<"control" | "management">("control");
   const [targetAddress, setTargetAddress] = useState("");
+  const [expectedIdentity, setExpectedIdentity] = useState<string>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const selectionId = selection?.id;
@@ -80,6 +82,12 @@ function Desktop() {
   return (
     <main class="gateway-connect">
       <h1>Connect to a Gateway</h1>
+      <GatewayServers disabled={pending} onChoose={(address, id) => {
+        setMode("management");
+        setTargetAddress(address);
+        setExpectedIdentity(id);
+        setError("");
+      }} />
       <form onSubmit={async (event) => {
         event.preventDefault();
         if (pending) return;
@@ -90,7 +98,9 @@ function Desktop() {
           const selected = await invoke<SessionInfo>(mode === "management" ? "connect_management" : "connect_gateway", {
             address: targetAddress,
             token: fields.get("token"),
+            ...(mode === "management" && { expectedIdentity }),
           });
+          if (selected.managed) rememberServer(selected.managerStatus?.identity, selected.address);
           setSelection(selected);
         } catch (reason) {
           setError(String(reason));
@@ -99,12 +109,16 @@ function Desktop() {
         }
       }} autocomplete="off">
         <label for="gateway-address">Gateway address</label>
-        <input id="gateway-address" name="address" placeholder={mode === "management" ? "192.168.1.20:8081" : "192.168.1.20:8080"} value={targetAddress} onInput={(event) => setTargetAddress(event.currentTarget.value)} required disabled={pending} />
+        <input id="gateway-address" name="address" placeholder={mode === "management" ? "192.168.1.20:8081" : "192.168.1.20:8080"} value={targetAddress} onInput={(event) => {
+          setTargetAddress(event.currentTarget.value);
+          setExpectedIdentity(undefined);
+        }} required disabled={pending} />
         <p>Enter a hostname or IP address. The default port is {mode === "management" ? "8081" : "8080"}.</p>
         <label for="gateway-token">Gateway token</label>
-        <input id="gateway-token" type="password" name="token" autocomplete="off" required disabled={pending} />
+        <input key={expectedIdentity ? `${expectedIdentity}:${targetAddress}` : "manual"} id="gateway-token" type="password" name="token" autocomplete="off" required disabled={pending} />
         <label><input type="checkbox" checked={mode === "management"} disabled={pending} onChange={(event) => {
           setMode(event.currentTarget.checked ? "management" : "control");
+          setExpectedIdentity(undefined);
         }} /> Manage the Gateway daemon</label>
         <button type="submit" disabled={pending}>{pending ? "Connecting…" : "Connect"}</button>
         {error && <p role="alert">{error}</p>}

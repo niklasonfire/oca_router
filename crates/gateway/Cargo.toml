@@ -13,6 +13,7 @@ name = "ocagwd"
 path = "src/bin/ocagwd.rs"
 
 [dependencies]
+mdns-sd = { version = "0.21", default-features = false }
 allenheath-sq.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 clap = { workspace = true, features = ["env"] }

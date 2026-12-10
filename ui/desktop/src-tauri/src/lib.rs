@@ -1,3 +1,5 @@
+pub mod discovery;
+
 use std::str::FromStr;
 use std::time::Duration;
 

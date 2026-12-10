@@ -14,6 +14,7 @@ resolver = "3"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+mdns-sd = { version = "0.21", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "=2.13.0", features = [] }

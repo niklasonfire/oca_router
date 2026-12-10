@@ -64,3 +64,24 @@ ocagw --json daemon --management-address 192.168.1.20 start --expose-lan
 ocagw --json daemon --management-address 192.168.1.20 restart --port 8080
 ocagw --json daemon --management-address 192.168.1.20 stop
 ```
+
+### Advertise a management server
+
+On a trusted local network, opt in to FOH discovery with a systemd drop-in
+created using `sudo systemctl edit ocagw-manager.service`:
+
+```ini
+[Service]
+Environment=OCAGW_MANAGER_ADVERTISE=true
+Environment="OCAGW_MANAGER_NAME=Monitor rack"
+```
+
+Restart `ocagw-manager.service` to apply the drop-in. The name is optional
+and defaults to the Pi's hostname. For a foreground service, use
+`ocagw-manager --listen 0.0.0.0:8081 --advertise`.
+
+Discovery uses `_ocagw._tcp.local.` and advertises the manager address, name,
+and server identity while the management service is running. It works with
+the Gateway daemon stopped. The manager stores its identity in
+`/var/lib/gateway/gateway-id`, which stays the same when the Pi gets a new
+address. The manager's bearer token is never advertised.

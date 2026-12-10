@@ -1,6 +1,9 @@
 use std::{net::SocketAddr, sync::Mutex};
 
-use oca_router_desktop::{ApiResponse, Gateway};
+use oca_router_desktop::{
+    ApiResponse, Gateway,
+    discovery::{DiscoveredGateway, Discovery},
+};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{Manager, State, WindowEvent, async_runtime};
@@ -15,6 +18,7 @@ struct Selection {
     manager: Option<Gateway>,
     control: Option<Gateway>,
     status: Option<Value>,
+    manager_identity: Option<String>,
     error: Option<String>,
 }
 
@@ -86,8 +90,19 @@ fn probe(gateway: &Gateway) -> Result<(), String> {
     }
 }
 
-fn resolve_managed(manager: Gateway) -> Result<Selection, String> {
+fn manager_status(manager: &Gateway, expected_identity: Option<&str>) -> Result<Value, String> {
     let status = manager.management_request("status", None)?;
+    if expected_identity.is_some_and(|expected| status["identity"]["id"].as_str() != Some(expected))
+    {
+        return Err(
+            "The Gateway at this address does not match the selected server identity.".to_owned(),
+        );
+    }
+    Ok(status)
+}
+
+fn resolve_managed(manager: Gateway, expected_identity: Option<&str>) -> Result<Selection, String> {
+    let status = manager_status(&manager, expected_identity)?;
     let resolved = match status["status"].as_str() {
         Some("stopped") => Ok(None),
         Some("unavailable") => Err(status["error"]
@@ -108,6 +123,7 @@ fn resolve_managed(manager: Gateway) -> Result<Selection, String> {
     Ok(Selection {
         manager: Some(manager),
         control,
+        manager_identity: status["identity"]["id"].as_str().map(str::to_owned),
         status: Some(status),
         error,
     })
@@ -143,6 +159,7 @@ async fn connect_gateway(
             manager: None,
             control: Some(gateway),
             status: None,
+            manager_identity: None,
             error: None,
         })
     })
@@ -155,13 +172,16 @@ async fn connect_gateway(
 async fn connect_management(
     address: String,
     token: String,
+    expected_identity: Option<String>,
     session: State<'_, Mutex<WindowSession>>,
 ) -> Result<SessionInfo, String> {
     let manager = Gateway::management(&address, &token)?;
     let generation = session.lock().unwrap().disconnect();
-    let selection = async_runtime::spawn_blocking(move || resolve_managed(manager))
-        .await
-        .map_err(|_| "Could not check the management connection.".to_owned())??;
+    let selection = async_runtime::spawn_blocking(move || {
+        resolve_managed(manager, expected_identity.as_deref())
+    })
+    .await
+    .map_err(|_| "Could not check the management connection.".to_owned())??;
     session.lock().unwrap().install(generation, selection)
 }
 
@@ -226,19 +246,20 @@ async fn management_action(
     if !matches!(action.as_str(), "status" | "start" | "stop" | "restart") {
         return Err("Unknown Gateway lifecycle action.".to_owned());
     }
-    let (manager, generation) = {
+    let (manager, generation, expected_identity) = {
         let mut session = session.lock().unwrap();
         let selection = session.selected(id)?;
         let manager = selection
             .manager
             .clone()
             .ok_or_else(|| "Connect to the Gateway management service first.".to_owned())?;
+        let expected_identity = selection.manager_identity.clone();
         // Invalidate staged device operations before the daemon or its port changes.
         session.generation += 1;
         if let Some(selection) = &mut session.selection {
             selection.control = None;
         }
-        (manager, session.generation)
+        (manager, session.generation, expected_identity)
     };
 
     let selection = async_runtime::spawn_blocking(move || {
@@ -246,14 +267,22 @@ async fn management_action(
             None
         } else {
             let options = options.unwrap_or_else(|| serde_json::json!({}));
-            manager.management_request(&action, Some(&options)).err()
+            let checked = match expected_identity.as_deref() {
+                Some(identity) => manager_status(&manager, Some(identity)).map(|_| ()),
+                None => Ok(()),
+            };
+            checked
+                .and_then(|()| manager.management_request(&action, Some(&options)))
+                .err()
         };
-        let mut selection = resolve_managed(manager.clone()).unwrap_or_else(|error| Selection {
-            manager: Some(manager),
-            control: None,
-            status: None,
-            error: Some(error),
-        });
+        let mut selection = resolve_managed(manager.clone(), expected_identity.as_deref())
+            .unwrap_or_else(|error| Selection {
+                manager: Some(manager),
+                control: None,
+                status: None,
+                manager_identity: expected_identity,
+                error: Some(error),
+            });
         if let Some(error) = action_error {
             selection.error = Some(error);
         }
@@ -264,8 +293,23 @@ async fn management_action(
     session.lock().unwrap().install(generation, selection)
 }
 
+#[tauri::command]
+fn discover_gateway_servers(
+    state: State<'_, Mutex<Option<Discovery>>>,
+) -> Result<Vec<DiscoveredGateway>, String> {
+    let mut discovery = state.lock().unwrap();
+    if let Some(discovery) = discovery.as_ref() {
+        return Ok(discovery.snapshot());
+    }
+    let browser = Discovery::new().map_err(|error| error.to_string())?;
+    let servers = browser.snapshot();
+    *discovery = Some(browser);
+    Ok(servers)
+}
+
 fn main() {
     tauri::Builder::default()
+        .manage(Mutex::new(None::<Discovery>))
         .manage(Mutex::new(WindowSession::default()))
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
@@ -275,6 +319,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             connect_gateway,
             connect_management,
+            discover_gateway_servers,
             disconnect_gateway,
             gateway_selection,
             gateway_control,

@@ -75,3 +75,10 @@
   flex-basis: 100%;
   margin: 0;
 }
+.gateway-servers { margin-bottom: 24px; }
+.gateway-servers > ul { list-style: none; padding: 0; margin: 14px 0 0; }
+.gateway-servers li { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
+.gateway-servers li + li { margin-top: 8px; }
+.gateway-servers li span { margin-left: 10px; font-size: 0.85rem; color: var(--muted); }
+.gateway-server-addresses { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.gateway-server-addresses button { color: var(--accent); font-family: ui-monospace, monospace; }
