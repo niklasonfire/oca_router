@@ -192,7 +192,7 @@ fn startup_page_waits_for_readiness_before_handing_off_to_the_overview() {
     let mut attached = Launcher(
         gateway
             .cli()
-            .arg("ui")
+            .args(["ui", "--serve"])
             .stdout(Stdio::piped())
             .spawn()
             .unwrap(),
@@ -464,4 +464,52 @@ fn management_page_survives_stop_and_confirms_the_selected_gateway() {
     assert_eq!(stopped["status"], "stopped");
     assert_eq!(get_status()["status"], "stopped");
     assert!(http.get(format!("{origin}/")).call().is_ok());
+}
+
+#[test]
+fn cli_restarts_a_verified_direct_daemon_and_preserves_its_options() {
+    let gateway = LocalGateway::new();
+    let mut process = Launcher(
+        Command::new(env!("CARGO_BIN_EXE_ocagwd"))
+            .arg("--config-dir")
+            .arg(gateway.config_dir())
+            .arg("--port")
+            .arg(gateway.address.port().to_string())
+            .arg("--log-proxy-startup")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut ready = String::new();
+    BufReader::new(process.0.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    assert!(ready.contains("Control API listening"));
+
+    let output = gateway
+        .cli()
+        .args(["daemon", "restart", "--target-config-dir"])
+        .arg(gateway.config_dir())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let restarted: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(restarted["address"], gateway.address.to_string());
+    assert_eq!(restarted["settings"]["log_proxy_startup"], true);
+    assert_eq!(
+        restarted["settings"]["config_dir"],
+        gateway.config_dir().to_str().unwrap()
+    );
+    assert!(process.0.wait().unwrap().success());
+
+    let stopped = gateway.cli().args(["daemon", "stop"]).output().unwrap();
+    assert!(
+        stopped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stopped.stderr)
+    );
 }

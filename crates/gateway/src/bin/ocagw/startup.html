@@ -106,18 +106,19 @@
     const dialog = document.querySelector('dialog');
     let defaults = {};
     let gateway = { status: 'checking' };
+    let busy = true;
 
     function showGateway(current) {
       gateway = current;
       const running = current.status === 'running';
       gatewayStatus.textContent = running
         ? `Gateway is running at ${current.address}.`
-        : 'Gateway is stopped.';
+        : current.status === 'stopped' ? 'Gateway is stopped.' : 'Could not verify the Gateway state.';
       runningActions.hidden = !running;
       if (running) overview.href = current.overview;
-      restart.disabled = !current.instance;
-      stop.disabled = !current.instance;
-      button.disabled = running && !current.instance;
+      restart.disabled = busy || !current.instance;
+      stop.disabled = busy || !current.instance;
+      button.disabled = busy || (running && !current.instance) || current.status === 'unknown';
       button.textContent = running ? 'Apply options and restart' : 'Start Gateway';
     }
 
@@ -169,7 +170,7 @@
         if (type === 'checkbox') option = field.checked;
         else if (type === 'number') option = value === '' ? undefined : Number(value);
         else if (name === 'scan_targets') option = value.split(/\s+/).filter(Boolean);
-        if (option === '' && defaults[name] == null) continue;
+        if ((option === '' || option === false) && defaults[name] == null) continue;
         if (Array.isArray(option) && !option.length && !defaults[name]) continue;
         if (JSON.stringify(option) !== JSON.stringify(defaults[name])) options[name] = option;
       }
@@ -188,6 +189,7 @@
     }
 
     async function perform(action, applyOptions = false) {
+      if (busy) return;
       const target = gateway;
       if (action !== 'start' && !await confirmAction(action, target)) return;
       const body = {};
@@ -197,10 +199,9 @@
         body.save_defaults = form.elements.save_defaults.checked;
       }
 
+      busy = true;
       fields.disabled = true;
-      button.disabled = true;
-      stop.disabled = true;
-      restart.disabled = true;
+      showGateway(gateway);
       startupStatus.textContent = action === 'stop'
         ? 'Waiting for the Gateway to stop…'
         : 'Waiting for the Control API to become ready…';
@@ -223,11 +224,13 @@
         try {
           await readStatus();
         } catch {
-          gatewayStatus.textContent = 'Could not verify the Gateway state.';
+          showGateway({ status: 'unknown' });
         }
       } finally {
+        busy = false;
         fields.disabled = false;
         startupStatus.textContent = '';
+        showGateway(gateway);
       }
     }
 
@@ -242,6 +245,9 @@
       error.textContent = failure.message;
       form.querySelector('details').open = true;
       showEffective();
+    }).finally(() => {
+      busy = false;
+      showGateway(gateway);
     });
   </script>
 </body>

@@ -30,6 +30,7 @@ pub(super) struct LocalGateway {
     store: StartupStore,
     requested_address: Option<SocketAddr>,
     followed_address: Option<SocketAddr>,
+    target_config_dir: Option<PathBuf>,
     initial: StartupOptions,
     backend: Backend,
 }
@@ -45,6 +46,8 @@ pub(super) struct ReadyGateway {
     pub(super) address: SocketAddr,
     pub(super) instance: Option<String>,
     pub(super) settings: StartupSettings,
+    #[serde(skip)]
+    runtime_root: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -94,6 +97,7 @@ impl LocalGateway {
             store,
             requested_address: (!address_is_default).then_some(address),
             followed_address: None,
+            target_config_dir: None,
             initial,
             backend,
         })
@@ -157,6 +161,11 @@ impl LocalGateway {
             })
     }
 
+    pub(super) fn select_config_dir(&mut self, directory: Option<PathBuf>) -> io::Result<()> {
+        self.target_config_dir = directory.map(std::path::absolute).transpose()?;
+        Ok(())
+    }
+
     pub(super) fn follow(&mut self, address: SocketAddr) {
         self.followed_address = Some(address);
     }
@@ -166,10 +175,18 @@ impl LocalGateway {
     }
 
     pub(super) fn running(&self) -> Option<ReadyGateway> {
-        if let Some(running) = self.managed_running() {
-            return Some(ready(running));
+        if let Some((running, root)) = self
+            .runtime_records()
+            .find(|(record, _)| control_api_ready(record.address.into(), Some(&record.instance)))
+        {
+            return Some(ready(running, root));
         }
-        let settings = self.settings(StartupOptions::default()).ok()?;
+        let settings = self
+            .settings(StartupOptions {
+                config_dir: self.target_config_dir.clone(),
+                ..StartupOptions::default()
+            })
+            .ok()?;
         let address = self
             .followed_address
             .unwrap_or_else(|| self.target_address(&settings));
@@ -177,20 +194,41 @@ impl LocalGateway {
             address,
             instance: None,
             settings,
+            runtime_root: None,
         })
     }
 
-    fn managed_running(&self) -> Option<RunningGateway> {
-        let record = self.store.runtime().ok().flatten()?;
-        let address = SocketAddr::V4(record.address);
-        if self
-            .selected_address()
-            .is_some_and(|requested| requested.port() != 0 && address != requested)
-            || !control_api_ready(address, Some(&record.instance))
-        {
-            return None;
+    fn runtime_records(&self) -> impl Iterator<Item = (RunningGateway, PathBuf)> + '_ {
+        let mut sources = vec![(self.store.clone(), self.root.clone())];
+        if !self.is_service() {
+            let config_dirs = [
+                self.target_config_dir.clone(),
+                self.initial.config_dir.clone(),
+                self.defaults().ok().and_then(|options| options.config_dir),
+                Some(PathBuf::from(DEFAULT_CONFIG_DIR)),
+            ];
+            for directory in config_dirs.into_iter().flatten() {
+                if !sources.iter().any(|(_, root)| *root == directory) {
+                    let store = StartupStore::new(directory.clone(), directory.clone());
+                    sources.push((store, directory));
+                }
+            }
         }
-        Some(record)
+        sources.into_iter().filter_map(|(store, root)| {
+            let record = store.runtime().ok().flatten()?;
+            let address = SocketAddr::V4(record.address);
+            if self
+                .selected_address()
+                .is_some_and(|requested| requested.port() != 0 && address != requested)
+                || self
+                    .target_config_dir
+                    .as_ref()
+                    .is_some_and(|directory| *directory != record.settings.config_dir)
+            {
+                return None;
+            }
+            Some((record, root))
+        })
     }
 
     fn target_address(&self, settings: &StartupSettings) -> SocketAddr {
@@ -280,20 +318,11 @@ impl LocalGateway {
     ) -> io::Result<ReadyGateway> {
         let _lock = self.operation_lock()?;
         let running = self.running();
-        let latest = self.store.runtime()?;
+        let latest = self.runtime_records().next().map(|(record, _)| record);
         let base = running
             .as_ref()
             .and_then(|running| running.instance.as_ref().map(|_| &running.settings))
-            .or_else(|| {
-                latest
-                    .as_ref()
-                    .filter(|last| {
-                        self.selected_address().is_none_or(|address| {
-                            address.port() == 0 || address == SocketAddr::V4(last.address)
-                        })
-                    })
-                    .map(|last| &last.settings)
-            })
+            .or_else(|| latest.as_ref().map(|last| &last.settings))
             .map(StartupSettings::as_options)
             .map(Ok)
             .unwrap_or_else(|| self.options(StartupOptions::default()))?;
@@ -325,7 +354,8 @@ impl LocalGateway {
     fn stop_current(&self, expected: Option<&str>) -> io::Result<()> {
         let Some(target) = self.running() else {
             if expected.is_some() {
-                return Err(io::Error::other(
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
                     "the selected Gateway is no longer running",
                 ));
             }
@@ -334,7 +364,7 @@ impl LocalGateway {
         let Some(instance) = target.instance else {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "stop this Gateway using the process manager that launched it",
+                "cannot verify the selected Gateway. Supply --target-config-dir or stop it using the process manager that launched it",
             ));
         };
         if expected.is_some_and(|expected| expected != instance) {
@@ -366,7 +396,9 @@ impl LocalGateway {
             }
         }
         let deadline = Instant::now() + READY_TIMEOUT;
-        while control_api_ready(target.address, None) || !self.runtime_released()? {
+        while control_api_ready(target.address, None)
+            || !self.runtime_released(target.runtime_root.as_deref())?
+        {
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
@@ -378,13 +410,13 @@ impl LocalGateway {
         Ok(())
     }
 
-    fn runtime_released(&self) -> io::Result<bool> {
-        if self.is_service() {
+    fn runtime_released(&self, root: Option<&Path>) -> io::Result<bool> {
+        let Some(root) = root.filter(|_| !self.is_service()) else {
             return Ok(true);
-        }
+        };
         let lock = fs::OpenOptions::new()
             .write(true)
-            .open(self.root.join(".ocagwd-runtime.lock"))?;
+            .open(root.join(".ocagwd-runtime.lock"))?;
         match lock.try_lock() {
             Ok(()) => Ok(true),
             Err(std::fs::TryLockError::WouldBlock) => Ok(false),
@@ -531,13 +563,14 @@ impl LocalGateway {
                 && request.is_none_or(|request| request.instance == running.instance)
                 && control_api_ready(running.address.into(), Some(&running.instance))
             {
-                return Ok(ready(running));
+                return Ok(ready(running, self.root.clone()));
             }
             if request.is_none() && control_api_ready(address, None) {
                 return Ok(ReadyGateway {
                     address,
                     instance: None,
                     settings,
+                    runtime_root: None,
                 });
             }
             if let Some(child) = child.as_deref_mut()
@@ -558,11 +591,12 @@ impl LocalGateway {
     }
 }
 
-fn ready(running: RunningGateway) -> ReadyGateway {
+fn ready(running: RunningGateway, root: PathBuf) -> ReadyGateway {
     ReadyGateway {
         address: SocketAddr::V4(running.address),
         instance: Some(running.instance),
         settings: running.settings,
+        runtime_root: Some(root),
     }
 }
 
