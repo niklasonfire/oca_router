@@ -407,11 +407,30 @@ impl LocalGateway {
 
     fn lock(&self) -> io::Result<fs::File> {
         fs::create_dir_all(&self.root)?;
-        let lock = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.root.join(".ocagw-start.lock"))?;
+        let path = self.root.join(".ocagw-start.lock");
+        let lock = match fs::File::open(&path) {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let fresh = tempfile::NamedTempFile::new_in(&self.root)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    // The state directory controls access. Set the mode before
+                    // publication so the service account can share a root-created lock.
+                    fresh
+                        .as_file()
+                        .set_permissions(fs::Permissions::from_mode(0o644))?;
+                }
+                match fresh.persist_noclobber(&path) {
+                    Ok(lock) => lock,
+                    Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                        fs::File::open(&path)?
+                    }
+                    Err(error) => return Err(error.error),
+                }
+            }
+            Err(error) => return Err(error),
+        };
         lock.lock()?;
         Ok(lock)
     }

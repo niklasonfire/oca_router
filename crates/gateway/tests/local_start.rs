@@ -249,6 +249,16 @@ fn cli_starts_an_ephemeral_port_without_saving_one_time_overrides() {
 
     let saved = execute(&["daemon", "settings", "--port", "12042", "--save-defaults"]);
     assert_eq!(saved["port"], 12042);
+    // An administrator can create the lock before the service account uses it.
+    // The owner of the Gateway state directory must be able to lock a readable
+    // lock file and atomically replace the defaults.
+    fs::set_permissions(
+        gateway.directory.path().join("gateway/.ocagw-start.lock"),
+        fs::Permissions::from_mode(0o444),
+    )
+    .unwrap();
+    let saved = execute(&["daemon", "settings", "--port", "12042", "--save-defaults"]);
+    assert_eq!(saved["port"], 12042);
     let status = execute(&["daemon", "start", "--port", "0", "--log-proxy-startup"]);
     let address: SocketAddr = status["address"].as_str().unwrap().parse().unwrap();
     assert_ne!(address.port(), 0);
