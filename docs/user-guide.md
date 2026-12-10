@@ -64,6 +64,34 @@ The CLI launches the adjacent `ocagwd` executable using
 development configuration directory. The daemon writes startup diagnostics
 to `ocagwd.log` in that directory.
 
+## Choose startup options
+
+Run `ocagw daemon settings` to see the defaults for the next start. The
+startup page shows the configuration directory, Control API address and
+port, LAN exposure, Scan targets, and diagnostics under **Startup options**.
+
+```sh
+ocagw daemon start --port 0 --scan-target 192.168.10.255:3000
+ocagw daemon settings --port 8081 --loopback-only --save-defaults
+```
+
+Port `0` lets the Gateway select a free port. The command reports the
+actual address when ready, and the startup page opens that address. Options
+passed to `daemon start` apply once unless you pass `--save-defaults` or
+select **Save as defaults for subsequent starts** on the startup page.
+The installed service uses saved defaults on future boots. Editing installed
+defaults or starting with overrides requires write access to the service's
+state and runtime directories. Prefer a configuration directory inside
+`/var/lib/gateway` on a packaged Pi so the service can write through its
+systemd sandbox.
+
+Use `--expose-lan` or `--loopback-only` for the Control API binding,
+`--scan-target` for each CODA Legacy destination or `--clear-scan-targets`
+to clear configured targets. `--log-native-queue` and `--log-proxy-startup`
+enable diagnostic logging and accept an explicit `false` to disable a saved
+setting. `--linus64-scan-subnet` requires a daemon build that supplies that
+option.
+
 ## Scan and manage Proxy Devices
 
 Run `ocagw` from a shell on the Pi. The default Control API listens on

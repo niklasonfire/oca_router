@@ -9,6 +9,9 @@ use axum::{
     routing::{get, post},
 };
 
+use gateway::startup::StartupOptions;
+use serde::Deserialize;
+
 use super::lifecycle::LocalGateway;
 
 #[derive(Clone)]
@@ -29,6 +32,7 @@ pub(super) async fn serve(
     let state = StartupPage { gateway, authority };
     let app = Router::new()
         .route("/", get(page))
+        .route("/settings", get(settings))
         .route("/start", post(start))
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(state, require_local_host));
@@ -70,21 +74,58 @@ async fn page() -> impl IntoResponse {
     )
 }
 
-async fn start(State(state): State<StartupPage>, headers: HeaderMap) -> Response {
+async fn settings(State(state): State<StartupPage>) -> Response {
+    match tokio::task::spawn_blocking(move || {
+        let settings = state.gateway.settings(StartupOptions::default())?;
+        let mut details = serde_json::to_value(&settings)?;
+        details["address"] = serde_json::to_value(settings.address())?;
+        details["linus64_scan_supported"] = state.gateway.supports_linus64_scan_subnet().into();
+        Ok::<_, io::Error>(details)
+    })
+    .await
+    {
+        Ok(Ok(details)) => Json(details).into_response(),
+        Ok(Err(error)) => error_response(error),
+        Err(error) => error_response(error),
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct StartForm {
+    options: StartupOptions,
+    save_defaults: bool,
+}
+
+async fn start(
+    State(state): State<StartupPage>,
+    headers: HeaderMap,
+    form: Option<Json<StartForm>>,
+) -> Response {
     let origin = format!("http://{}", state.authority);
     if single_header(&headers, header::ORIGIN) != Some(origin.as_str()) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let overview = format!("http://{}/ui/", state.gateway.address);
-    let result = tokio::task::spawn_blocking(move || state.gateway.start()).await;
-    let error = match result {
-        Ok(Ok(())) => return Json(serde_json::json!({ "overview": overview })).into_response(),
-        Ok(Err(error)) => error.to_string(),
-        Err(error) => format!("startup task failed: {error}"),
-    };
+    let form = form.map(|Json(form)| form).unwrap_or_default();
+    let result =
+        tokio::task::spawn_blocking(move || state.gateway.start(form.options, form.save_defaults))
+            .await;
+    match result {
+        Ok(Ok(running)) => Json(serde_json::json!({
+            "overview": format!("http://{}/ui/", running.address)
+        }))
+        .into_response(),
+        Ok(Err(error)) => error_response(error),
+        Err(error) => error_response(error),
+    }
+}
+
+fn error_response(error: impl std::fmt::Display) -> Response {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
-        Json(gateway::ControlApiError { error }),
+        Json(gateway::ControlApiError {
+            error: error.to_string(),
+        }),
     )
         .into_response()
 }
