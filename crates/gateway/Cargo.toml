@@ -26,7 +26,7 @@ serde_json.workspace = true
 serde_yaml_ng = "0.10"
 subtle = "2"
 tempfile = "3"
-tokio = { workspace = true, features = ["macros", "net", "rt", "signal"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "signal", "sync"] }
 ureq = { version = "3.4", default-features = false, features = ["json"] }
 
 [dev-dependencies]

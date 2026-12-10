@@ -11,6 +11,7 @@ StateDirectory=gateway
 StateDirectoryMode=0700
 RuntimeDirectory=ocagwd
 RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 ExecStart=/usr/local/bin/ocagwd --config-dir ${STATE_DIRECTORY} --managed-startup
 Restart=on-failure
 RestartSec=5s

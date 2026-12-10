@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Start Gateway · OCA Router</title>
+  <title>Gateway lifecycle · OCA Router</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -37,6 +37,9 @@
       box-sizing: border-box;
       width: 100%;
     }
+    dialog {
+      max-width: min(28rem, calc(100vw - 3rem));
+    }
     #startup-error {
       white-space: pre-wrap;
       overflow-wrap: anywhere;
@@ -45,7 +48,13 @@
 </head>
 <body>
   <main>
-    <h1>Start Gateway</h1>
+    <h1>Gateway lifecycle</h1>
+    <p id="gateway-status" role="status">Checking the Gateway…</p>
+    <p id="running-actions" hidden>
+      <a id="open-overview">Open device overview</a>
+      <button id="restart-button" type="button">Restart Gateway</button>
+      <button id="stop-button" type="button">Stop Gateway</button>
+    </p>
     <p id="effective-settings">Loading startup settings…</p>
     <form>
       <details>
@@ -72,6 +81,15 @@
     </form>
     <p id="startup-status" role="status"></p>
     <p id="startup-error" role="alert"></p>
+    <dialog aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-target"></p>
+        <p>Active Controller connections will be interrupted.</p>
+        <button value="cancel" autofocus>Cancel</button>
+        <button value="confirm">Confirm</button>
+      </form>
+    </dialog>
   </main>
   <script>
     const form = document.querySelector('form');
@@ -80,7 +98,34 @@
     const effective = document.querySelector('#effective-settings');
     const startupStatus = document.querySelector('#startup-status');
     const error = document.querySelector('#startup-error');
+    const gatewayStatus = document.querySelector('#gateway-status');
+    const runningActions = document.querySelector('#running-actions');
+    const overview = document.querySelector('#open-overview');
+    const restart = document.querySelector('#restart-button');
+    const stop = document.querySelector('#stop-button');
+    const dialog = document.querySelector('dialog');
     let defaults = {};
+    let gateway = { status: 'checking' };
+
+    function showGateway(current) {
+      gateway = current;
+      const running = current.status === 'running';
+      gatewayStatus.textContent = running
+        ? `Gateway is running at ${current.address}.`
+        : 'Gateway is stopped.';
+      runningActions.hidden = !running;
+      if (running) overview.href = current.overview;
+      restart.disabled = !current.instance;
+      stop.disabled = !current.instance;
+      button.disabled = running && !current.instance;
+      button.textContent = running ? 'Apply options and restart' : 'Start Gateway';
+    }
+
+    async function readStatus() {
+      const current = await readResult(await fetch('/status'));
+      showGateway(current);
+      return current;
+    }
 
     function showEffective() {
       const port = form.elements.port.value;
@@ -98,24 +143,21 @@
       return result;
     }
 
-    async function loadDefaults() {
-      try {
-        defaults = await readResult(await fetch('/settings'));
-        for (const [name, value] of Object.entries(defaults)) {
-          const field = form.elements.namedItem(name);
-          if (!field) continue;
-          if (field.type === 'checkbox') field.checked = value;
-          else field.value = Array.isArray(value) ? value.join('\n') : value ?? '';
-        }
-        form.elements.linus64_scan_subnet.disabled = !defaults.linus64_scan_supported;
-        document.querySelector('#linus64-support').hidden = defaults.linus64_scan_supported;
-      } catch (failure) {
-        error.textContent = failure.message;
-        form.querySelector('details').open = true;
-      } finally {
-        showEffective();
-        button.disabled = false;
+    async function loadDefaults(current) {
+      const settings = await readResult(await fetch('/settings'));
+      defaults = current.status === 'running'
+        ? { ...settings, ...current.settings }
+        : settings;
+      for (const [name, value] of Object.entries(defaults)) {
+        const field = form.elements.namedItem(name);
+        if (!field) continue;
+        if (field.type === 'checkbox') field.checked = value;
+        else field.value = Array.isArray(value) ? value.join('\n') : value ?? '';
       }
+      form.elements.save_defaults.checked = false;
+      form.elements.linus64_scan_subnet.disabled = !defaults.linus64_scan_supported;
+      document.querySelector('#linus64-support').hidden = defaults.linus64_scan_supported;
+      showEffective();
     }
 
     function editedOptions() {
@@ -134,32 +176,73 @@
       return options;
     }
 
-    form.addEventListener('input', showEffective);
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const options = editedOptions();
-      const saveDefaults = form.elements.save_defaults.checked;
-      button.disabled = true;
+    function confirmAction(action, target) {
+      document.querySelector('#confirm-title').textContent =
+        action === 'stop' ? 'Stop Gateway?' : 'Restart Gateway?';
+      document.querySelector('#confirm-target').textContent = `Gateway at ${target.address}`;
+      dialog.showModal();
+      return new Promise((resolve) => {
+        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true });
+        dialog.returnValue = 'cancel';
+      });
+    }
+
+    async function perform(action, applyOptions = false) {
+      const target = gateway;
+      if (action !== 'start' && !await confirmAction(action, target)) return;
+      const body = {};
+      if (action !== 'start') body.expected_instance = target.instance;
+      if (applyOptions) {
+        body.options = editedOptions();
+        body.save_defaults = form.elements.save_defaults.checked;
+      }
+
       fields.disabled = true;
-      startupStatus.textContent = 'Starting the Gateway. Waiting for the Control API…';
+      button.disabled = true;
+      stop.disabled = true;
+      restart.disabled = true;
+      startupStatus.textContent = action === 'stop'
+        ? 'Waiting for the Gateway to stop…'
+        : 'Waiting for the Control API to become ready…';
       error.textContent = '';
       try {
-        const response = await fetch('/start', {
+        const response = await fetch('/' + action, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ options, save_defaults: saveDefaults }),
+          body: JSON.stringify(body),
         });
-        const result = await readResult(response);
-        window.location.replace(result.overview);
+        const current = await readResult(response);
+        if (action === 'start') {
+          window.location.replace(current.overview);
+          return;
+        }
+        showGateway(current);
+        await loadDefaults(current);
       } catch (failure) {
-        startupStatus.textContent = '';
-        error.textContent = `Gateway startup failed. ${failure.message}`;
+        error.textContent = failure.message;
+        try {
+          await readStatus();
+        } catch {
+          gatewayStatus.textContent = 'Could not verify the Gateway state.';
+        }
+      } finally {
         fields.disabled = false;
-        button.disabled = false;
-        button.focus();
+        startupStatus.textContent = '';
       }
+    }
+
+    form.addEventListener('input', showEffective);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      perform(gateway.status === 'running' ? 'restart' : 'start', true);
     });
-    loadDefaults();
+    restart.addEventListener('click', () => perform('restart'));
+    stop.addEventListener('click', () => perform('stop'));
+    readStatus().then(loadDefaults).catch((failure) => {
+      error.textContent = failure.message;
+      form.querySelector('details').open = true;
+      showEffective();
+    });
   </script>
 </body>
 </html>

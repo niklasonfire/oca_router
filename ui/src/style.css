@@ -141,3 +141,8 @@ button.danger:hover:not(:disabled) { background: #422b29; }
 .remove-confirmation { min-width: 190px; }
 .remove-confirmation p { margin: 0 0 8px; }
 .remove-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.gateway-management {
+  color: inherit;
+  margin-inline-start: auto;
+}

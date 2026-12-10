@@ -15,7 +15,7 @@ use std::{
 use allenheath_sq::AllenHeathSq;
 use axum::{
     Json, Router,
-    extract::{Path as ApiPath, Request, State},
+    extract::{ConnectInfo, Path as ApiPath, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -31,8 +31,8 @@ use gateway::{
     config::ConfigFile,
     read_daemon_control_api_token,
     startup::{
-        INSTANCE_HEADER, RunningGateway, STARTUP_REQUEST_ENV, StartupOptions, StartupRequest,
-        StartupStore,
+        INSTANCE_HEADER, RunningGateway, SHUTDOWN_PATH, STARTUP_REQUEST_ENV, StartupOptions,
+        StartupRequest, StartupStore,
     },
 };
 use gateway_core::{
@@ -40,7 +40,7 @@ use gateway_core::{
     ProxyConfig, ProxyDevice, ProxyError, ProxyObject, ProxyTree,
 };
 use subtle::ConstantTimeEq;
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Notify};
 
 #[derive(Parser)]
 #[command(about = "Run the Gateway and serve the Control API")]
@@ -142,6 +142,8 @@ async fn main() -> io::Result<()> {
     let token = load_or_create_control_api_token(&config_dir)?;
     let listener = TcpListener::bind(settings.address()).await?;
     let shutdown = shutdown_signal()?;
+    let stop = Arc::new(Notify::new());
+    let token: Arc<str> = token.into();
     let timeout = Duration::from_millis(u64::from(config.coda_legacy_reply_timeout_ms.get()));
     let linus64_timeout =
         Duration::from_millis(u64::from(config.coda_linus64_reply_timeout_ms.get()));
@@ -190,7 +192,7 @@ async fn main() -> io::Result<()> {
         .with_state(Arc::clone(&gateway));
     let app = if expose_lan {
         app.layer(middleware::from_fn_with_state(
-            Arc::<str>::from(token),
+            Arc::clone(&token),
             require_bearer_token,
         ))
     } else {
@@ -209,17 +211,26 @@ async fn main() -> io::Result<()> {
             address,
             settings,
         })?;
-        app.layer(middleware::from_fn(move |request, next: Next| {
-            let instance = instance.clone();
-            async move {
-                let mut response = next.run(request).await;
-                response.headers_mut().insert(
-                    INSTANCE_HEADER,
-                    instance.parse().expect("instance id is hexadecimal"),
-                );
-                response
-            }
-        }))
+        let local_stop = Router::new()
+            .route(SHUTDOWN_PATH, post(request_shutdown))
+            .with_state(ManagedShutdown {
+                token,
+                instance: instance.clone(),
+                stop: Arc::clone(&stop),
+            })
+            .layer(middleware::from_fn(require_loopback_host));
+        app.merge(local_stop)
+            .layer(middleware::from_fn(move |request, next: Next| {
+                let instance = instance.clone();
+                async move {
+                    let mut response = next.run(request).await;
+                    response.headers_mut().insert(
+                        INSTANCE_HEADER,
+                        instance.parse().expect("instance id is hexadecimal"),
+                    );
+                    response
+                }
+            }))
     } else {
         app
     };
@@ -229,13 +240,49 @@ async fn main() -> io::Result<()> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown)
+    .with_graceful_shutdown(async move {
+        tokio::select! {
+            _ = shutdown => {}
+            _ = stop.notified() => {}
+        }
+    })
     .await;
     polling.abort();
     tokio::task::spawn_blocking(move || gateway.shutdown())
         .await
         .map_err(io::Error::other)?;
     result
+}
+
+#[derive(Clone)]
+struct ManagedShutdown {
+    token: Arc<str>,
+    instance: String,
+    stop: Arc<Notify>,
+}
+
+async fn request_shutdown(
+    State(state): State<ManagedShutdown>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> StatusCode {
+    if !peer.ip().to_canonical().is_loopback() {
+        return StatusCode::NOT_FOUND;
+    }
+    if !bearer_token(&headers)
+        .is_some_and(|presented| bool::from(state.token.as_bytes().ct_eq(presented)))
+    {
+        return StatusCode::UNAUTHORIZED;
+    }
+    if headers
+        .get(INSTANCE_HEADER)
+        .and_then(|value| value.to_str().ok())
+        != Some(state.instance.as_str())
+    {
+        return StatusCode::PRECONDITION_FAILED;
+    }
+    state.stop.notify_one();
+    StatusCode::ACCEPTED
 }
 
 fn shutdown_signal() -> io::Result<impl Future<Output = ()>> {
