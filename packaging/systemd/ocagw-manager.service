@@ -1,0 +1,21 @@
+[Unit]
+Description=OCA Gateway remote daemon management
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=ocagwd
+StateDirectory=gateway
+StateDirectoryMode=0700
+Environment=OCAGW_MANAGER_ADDRESS=0.0.0.0:8081
+ExecStart=/usr/local/bin/ocagw-manager --listen ${OCAGW_MANAGER_ADDRESS} --config-dir ${STATE_DIRECTORY}
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

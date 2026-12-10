@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage two release binaries with the licenses of their runtime graph."""
+"""Stage Gateway release binaries with the licenses of their runtime graph."""
 
 import argparse
 from pathlib import Path
@@ -23,7 +23,7 @@ def stage_release(target, binaries, destination):
 
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         stage = Path(temp) / "bundle"
-        for name in ("ocagw", "ocagwd"):
+        for name in ("ocagw", "ocagwd", "ocagw-manager"):
             copy_required(binaries / name, stage / name)
         copy_required(ROOT / "LICENSE", stage / "LICENSE")
 
@@ -84,7 +84,7 @@ def stage_release(target, binaries, destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=LINUX_TARGETS, help="Cargo build target")
-    parser.add_argument("binaries", type=Path, help="directory containing ocagw and ocagwd")
+    parser.add_argument("binaries", type=Path, help="directory containing ocagw, ocagwd, and ocagw-manager")
     parser.add_argument("destination", type=Path, help="new directory to create for the release")
     args = parser.parse_args()
     stage_release(args.target, args.binaries, args.destination)
