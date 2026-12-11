@@ -1,0 +1,91 @@
+schema_version: 1
+date: '2026-12-11'
+tester: Codex (remote)
+adapter: coda-linus64
+native_device:
+  model: LINUS6.4
+  device_profile: LINUS6.4
+  firmware: 'V4.8'
+  hardware_revision: 'V1.1'
+  setup: endpoint
+  settings: {}
+gateway:
+  commit: 41d8b8cb2579a4f64f3a69222d089f1aabc97661
+  artifact: null
+  host: Lenovo 82TK, Ubuntu 26.04.1 LTS x86_64
+  settings:
+    proxy_advertise_mdns: false
+    control_api_expose_lan: false
+    coda_linus64_reply_timeout_ms: 200
+    active_poll_interval_ms: 1000
+controller:
+  name: AES70 Explorer (local WebSocket backend)
+  version: '1.0.0'
+coverage_notes: >-
+  Overall result is incomplete. This attempt reused the running Gateway and
+  its Endpoint registration. The Gateway build used the listed base commit
+  with the local fixes from PRs #23 and #24. Model, hardware revision, and
+  firmware refer to the last direct identity read in the linked V4.8 report.
+  This attempt received no current native identity reply. The planned sequence
+  was one AES70 Explorer Set at a time followed by a direct CODA UDP Get and
+  verification of the restored value. No writes were sent. The four outputs'
+  Gain and Mute checks, both positions of Standby and Fallback Enable, and
+  Sine Impedance Measurement reads on all four outputs remain pending for an
+  Explorer run with the Native Device online.
+checks:
+  - id: setup
+    scope: required
+    result: blocked
+    observed: >-
+      The existing Endpoint registration selected LINUS6.4. The PC no longer
+      had its dedicated amplifier network interface, and the registered
+      Endpoint did not reply on the route available at the time.
+    evidence:
+      - The Control API listed the existing Proxy Device with reachable false.
+      - Direct CODA get_device_info on UDP port 6791 timed out.
+      - 2026-12-11-coda-linus64-linus64-41d8b8c-v4.8.yaml
+  - id: controller-connect
+    scope: required
+    result: pass
+    observed: >-
+      An AES70.js client connected through the running AES70 Explorer's local
+      WebSocket backend and read the Proxy Device identity and root members.
+      The connection was exercised through the backend interface.
+    evidence:
+      - The Device Manager returned CODA Audio, LINUS6.4 and the device name LINUS6.4.
+      - The root advertised all four Channel blocks, Standby and Fallback Enable.
+  - id: property-read
+    scope: required
+    role_path: Channel 1/Gain
+    result: blocked
+    observed: The Proxy Device returned DeviceError while the Native Device was unreachable.
+    evidence:
+      - Direct CODA get_channel_gain for channel 1 timed out.
+  - id: property-read
+    scope: required
+    role_path: Channel 1/Mute
+    result: blocked
+    observed: The Proxy Device returned DeviceError while the Native Device was unreachable.
+    evidence:
+      - Direct CODA get_channel_mute for channel 1 timed out.
+  - id: property-write
+    scope: required
+    role_path: Channel 1/Mute
+    result: blocked
+    observed: The initial value could not be read, so the first state change was deferred.
+    evidence: []
+  - id: native-change
+    scope: required
+    result: blocked
+    observed: A reachable Native Device is needed to verify change notifications.
+    evidence: []
+  - id: offline-recovery
+    scope: required
+    result: blocked
+    observed: The Native Device was already unreachable and could not be reconnected during the run.
+    evidence: []
+  - id: gateway-restart
+    scope: required
+    result: blocked
+    observed: The required live read after restarting the Gateway could not be verified.
+    evidence: []
