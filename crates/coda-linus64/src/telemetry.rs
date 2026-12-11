@@ -30,9 +30,25 @@ const DEVICE_METRICS: &[(&str, &str, PropertyClass)] = &[
         "Average Limiter Active",
         PropertyClass::BooleanSensor,
     ),
-    ("TEMP", "Temperature", PropertyClass::FloatSensor),
-    ("SMPS", "Power Supply Reading", PropertyClass::FloatSensor),
-    ("SMPS_RAIL", "Power Supply Rail", PropertyClass::FloatSensor),
+    // Use a display range for the temperature sensor instead of the Float32 limits.
+    (
+        "TEMP",
+        "Temperature",
+        PropertyClass::FloatSensor {
+            min: -64.0,
+            max: 192.0,
+        },
+    ),
+    (
+        "SMPS",
+        "Power Supply Reading",
+        PropertyClass::UNBOUNDED_FLOAT_SENSOR,
+    ),
+    (
+        "SMPS_RAIL",
+        "Power Supply Rail",
+        PropertyClass::UNBOUNDED_FLOAT_SENSOR,
+    ),
     (
         "SMPS_DCERR",
         "Power Supply DC Error",
@@ -41,7 +57,11 @@ const DEVICE_METRICS: &[(&str, &str, PropertyClass)] = &[
     ("DANTELOCK", "Dante Lock", PropertyClass::BooleanSensor),
     ("DANTEFS", "Dante Sample Rate", PropertyClass::StringSensor),
     ("ACTIVESOURCE", "Active Source", PropertyClass::StringSensor),
-    ("PILOTLEVEL", "Pilot Level", PropertyClass::FloatSensor),
+    (
+        "PILOTLEVEL",
+        "Pilot Level",
+        PropertyClass::UNBOUNDED_FLOAT_SENSOR,
+    ),
     (
         "PILOTPRESENT",
         "Pilot Present",
@@ -71,7 +91,7 @@ fn device_metrics() -> impl Iterator<Item = (String, String, PropertyClass)> {
             (
                 format!("S{id}"),
                 format!("Input {id} Level"),
-                PropertyClass::FloatSensor,
+                PropertyClass::UNBOUNDED_FLOAT_SENSOR,
             )
         }))
         .chain((1..=4).flat_map(|id| {
@@ -118,7 +138,7 @@ pub(crate) fn channel_objects(channel: u8, ono: u32) -> Vec<ProfileObject> {
                 ono + index as u32,
                 *role,
                 format!("{READBACK_PREFIX}{field}{channel}"),
-                PropertyClass::FloatSensor,
+                PropertyClass::UNBOUNDED_FLOAT_SENSOR,
             )
         })
         .collect()
@@ -165,7 +185,7 @@ pub(crate) fn readback_sample(reply: &Value) -> PropertySample {
                     READBACK_PREFIX,
                     reply,
                     &format!("{stem}{channel}"),
-                    PropertyClass::FloatSensor,
+                    PropertyClass::UNBOUNDED_FLOAT_SENSOR,
                 )
             })
         }))
@@ -180,7 +200,7 @@ fn metric(
 ) -> (ObjectAddress, Option<PropertyValue>) {
     let entry = &reply[field];
     let value = match class {
-        PropertyClass::FloatSensor => entry.as_f64().and_then(|value| {
+        PropertyClass::FloatSensor { .. } => entry.as_f64().and_then(|value| {
             let number = value as f32;
             number
                 .is_finite()

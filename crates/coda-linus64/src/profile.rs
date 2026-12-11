@@ -19,9 +19,7 @@ pub(crate) const MAX_GAIN_DB: f32 = 15.0;
 pub(crate) const GAIN_STEPS_PER_DB: f64 = 10.0;
 
 pub(crate) static PROFILE: LazyLock<Arc<DeviceProfile>> = LazyLock::new(|| {
-    use PropertyClass::{
-        BooleanSensor, FloatSensor, JsonAction, JsonActuator, JsonSensor, StringSensor,
-    };
+    use PropertyClass::{BooleanSensor, JsonAction, JsonActuator, JsonSensor, StringSensor};
     let mut objects: Vec<_> = (1..=OUTPUTS)
         .map(|channel| {
             let ono = 4096 + 3 * u32::from(channel - 1);
@@ -75,7 +73,12 @@ pub(crate) static PROFILE: LazyLock<Arc<DeviceProfile>> = LazyLock::new(|| {
         leaf(4300, "All Channel Mute State", ALL_MUTE_STATE, StringSensor),
         leaf(4301, "Mute All Channels", "mute-all", JsonAction),
         leaf(4302, "Fallback Active", "fallback-active", BooleanSensor),
-        leaf(4303, "Fallback Time", "fallback-time", FloatSensor),
+        leaf(
+            4303,
+            "Fallback Time",
+            "fallback-time",
+            PropertyClass::UNBOUNDED_FLOAT_SENSOR,
+        ),
         leaf(4304, "Select Primary Source", "select-primary", JsonAction),
         leaf(
             4305,
@@ -111,7 +114,12 @@ pub(crate) static PROFILE: LazyLock<Arc<DeviceProfile>> = LazyLock::new(|| {
                 leaf(4332, "Threshold dBFS", "pilot-threshold", THRESHOLD),
                 leaf(4333, "Off Time", "pilot-off-time", DELAY),
                 leaf(4334, "On Time", "pilot-on-time", DELAY),
-                leaf(4335, "Source ID", "pilot-source-id", FloatSensor),
+                leaf(
+                    4335,
+                    "Source ID",
+                    "pilot-source-id",
+                    PropertyClass::UNBOUNDED_FLOAT_SENSOR,
+                ),
                 leaf(
                     4336,
                     "Select Dante Source",

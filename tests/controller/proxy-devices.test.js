@@ -1637,8 +1637,9 @@ test('LINUS6.4 OCP.1 exposes settings, repeated actions, snapshots, identity and
   const voltage = object('Channel 1/Telemetry/Output Voltage', 'OcaFloat32Sensor');
   await assert.rejects(voltage.GetReading(), deviceError);
   assert.deepEqual(await sqChange(voltage, 'OnReadingChanged', () => setFrontPanel(simulator,
-    'readback {"V1":-24.5,"S8":-50,"DANTELOCK":true,"DANTEFS":"48K"}'), 'Output Voltage'),
+    'readback {"V1":-24.5,"S8":-50,"DANTELOCK":true,"DANTEFS":"48K","TEMP":33}'), 'Output Voltage'),
     [-24.5, 'CurrentChanged']);
+  assert.deepEqual([...(await reading('Telemetry/Temperature', 'Float32'))], [33, -64, 192]);
   assert.equal((await reading('Telemetry/Input 8 Level', 'Float32')).item(0), -50);
   assert.equal(await reading('Telemetry/Dante Sample Rate', 'String'), '48K');
   await submit(action('Pilot Detector/Select Dante Source'), { input: 8 });

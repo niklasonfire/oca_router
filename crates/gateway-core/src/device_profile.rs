@@ -202,7 +202,10 @@ pub enum PropertyClass {
         min: f32,
         max: f32,
     },
-    FloatSensor,
+    FloatSensor {
+        min: f32,
+        max: f32,
+    },
     BooleanSensor,
     StringSensor,
     JsonSensor,
@@ -214,6 +217,11 @@ pub enum PropertyClass {
 pub const MAX_PROPERTY_TEXT: u16 = 4096;
 
 impl PropertyClass {
+    pub const UNBOUNDED_FLOAT_SENSOR: Self = Self::FloatSensor {
+        min: f32::MIN,
+        max: f32::MAX,
+    };
+
     pub fn is_action(self) -> bool {
         matches!(self, Self::JsonAction)
     }
@@ -221,7 +229,7 @@ impl PropertyClass {
     pub fn is_read_only(self) -> bool {
         matches!(
             self,
-            Self::FloatSensor | Self::BooleanSensor | Self::StringSensor | Self::JsonSensor
+            Self::FloatSensor { .. } | Self::BooleanSensor | Self::StringSensor | Self::JsonSensor
         )
     }
 
@@ -229,8 +237,7 @@ impl PropertyClass {
         match self {
             Self::Delay { max_seconds } => Some((0.0, max_seconds)),
             Self::Frequency { min_hz, max_hz } => Some((min_hz, max_hz)),
-            Self::FloatActuator { min, max } => Some((min, max)),
-            Self::FloatSensor => Some((f32::MIN, f32::MAX)),
+            Self::FloatActuator { min, max } | Self::FloatSensor { min, max } => Some((min, max)),
             _ => None,
         }
     }
