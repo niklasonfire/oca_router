@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::config::Config;
 
+pub const SHUTDOWN_PATH: &str = "/local/shutdown";
 pub const INSTANCE_HEADER: &str = "x-ocagw-instance";
 pub const STARTUP_REQUEST_ENV: &str = "OCAGWD_STARTUP_REQUEST";
 pub const SERVICE_RUNTIME_DIR: &str = "/run/ocagwd";
@@ -76,6 +77,18 @@ pub struct StartupSettings {
 }
 
 impl StartupSettings {
+    pub fn as_options(&self) -> StartupOptions {
+        StartupOptions {
+            config_dir: Some(self.config_dir.clone()),
+            port: Some(self.port),
+            expose_lan: Some(self.expose_lan),
+            scan_targets: Some(self.scan_targets.clone()),
+            log_native_queue: Some(self.log_native_queue),
+            log_proxy_startup: Some(self.log_proxy_startup),
+            linus64_scan_subnet: Some(self.linus64_scan_subnet.clone().unwrap_or_default()),
+        }
+    }
+
     pub fn address(&self) -> SocketAddrV4 {
         let ip = if self.expose_lan {
             Ipv4Addr::UNSPECIFIED
@@ -176,10 +189,15 @@ impl StartupStore {
     }
 
     pub fn publish(&self, running: &RunningGateway) -> io::Result<()> {
+        let mode = if self.runtime_dir == self.root {
+            0o600
+        } else {
+            0o644
+        };
         write_json(
             &self.runtime_dir.join("startup-runtime.json"),
             running,
-            0o644,
+            mode,
         )
     }
 

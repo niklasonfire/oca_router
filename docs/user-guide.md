@@ -52,9 +52,9 @@ On a host with a browser, `ocagw ui` opens the overview when the Gateway
 is running. When the Gateway is stopped, it opens a loopback startup page.
 Select **Start Gateway** and let the page wait for the Control API. The
 overview then opens in the same tab. On a headless host the CLI prints the
-URL. The terminal serving the startup page is only needed until startup
-finishes. The running Gateway survives closing the browser or signing out
-of the terminal or SSH session.
+URL. Keep the launcher running while you use the **Gateway lifecycle**
+page. The running Gateway survives closing the browser or signing out of
+the terminal or SSH session.
 
 For development, build both binaries with `cargo build -p gateway --bins`
 and run `target/debug/ocagw daemon start` or `target/debug/ocagw ui`.
@@ -91,6 +91,35 @@ to clear configured targets. `--log-native-queue` and `--log-proxy-startup`
 enable diagnostic logging and accept an explicit `false` to disable a saved
 setting. `--linus64-scan-subnet` requires a daemon build that supplies that
 option.
+
+## Stop or restart the Gateway
+
+```sh
+ocagw daemon status
+ocagw daemon stop
+ocagw daemon restart
+ocagw daemon restart --port 8081 --log-native-queue
+```
+
+These commands run without prompts. Restart uses the last effective
+settings, including one-time overrides. Supply options with the restart
+command to apply changes. The CLI reports a successful restart once the
+Control API is ready and shows its actual address.
+
+From the overview opened by `ocagw ui`, choose **Gateway lifecycle**.
+**Stop Gateway** and **Restart Gateway** ask you to confirm the displayed
+Gateway address. Stopping or restarting interrupts active Controller
+connections. To change options on restart, edit **Startup options** and
+select **Apply options and restart**. The lifecycle page stays available
+while the Gateway is stopped. On a headless host with an already-running
+Gateway, use `ocagw ui --serve` to keep the lifecycle page available.
+
+On a packaged Pi, the commands operate on `ocagwd.service`. In development
+they can also control a directly launched `ocagwd` from the same build.
+If it uses a nondefault directory, pass `--target-config-dir DIR` to the
+daemon command, or `--config-dir DIR` to `ocagw ui`. An older daemon that
+cannot confirm its identity must be stopped using its original terminal or
+process manager.
 
 ## Scan and manage Proxy Devices
 

@@ -61,6 +61,9 @@ enum Command {
         /// Development daemon configuration directory
         #[arg(long, value_name = "DIR")]
         config_dir: Option<PathBuf>,
+        /// Keep local lifecycle controls available in headless mode
+        #[arg(long)]
+        serve: bool,
     },
     /// Manage the Control API bearer token
     #[command(subcommand)]
@@ -94,8 +97,26 @@ enum Command {
 enum DaemonOperation {
     /// Start the local Gateway and wait for its Control API
     Start(StartupArgs),
+    /// Stop the local Gateway and wait for shutdown
+    Stop(TargetConfig),
+    /// Restart with last effective options and apply any supplied overrides
+    Restart {
+        #[command(flatten)]
+        target: TargetConfig,
+        #[command(flatten)]
+        options: StartupArgs,
+    },
+    /// Show the observed local Gateway state
+    Status(TargetConfig),
     /// Inspect effective startup options and optionally save defaults
     Settings(StartupArgs),
+}
+
+#[derive(clap::Args)]
+struct TargetConfig {
+    /// Configuration directory of a directly launched Gateway
+    #[arg(long, value_name = "DIR")]
+    target_config_dir: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -269,7 +290,7 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
     }
 
     if let Command::Daemon(operation) = args.command {
-        let gateway = lifecycle::LocalGateway::new(args.address, address_is_default, None)?;
+        let mut gateway = lifecycle::LocalGateway::new(args.address, address_is_default, None)?;
         match operation {
             DaemonOperation::Start(options) => {
                 let save = options.save_defaults;
@@ -277,14 +298,27 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
                     writeln!(out, "Waiting for the Control API…")?;
                     out.flush()?;
                 }
-                let running = gateway.start(options.into(), save)?;
-                if json {
-                    let mut status = serde_json::to_value(&running)?;
-                    status["status"] = "running".into();
-                    write_json(&mut out, &status)?;
-                } else {
-                    writeln!(out, "Gateway is running at {}.", running.address)?;
+                let gateway = gateway.start(options.into(), save)?;
+                write_daemon_status(&mut out, json, lifecycle::DaemonStatus::Running { gateway })?;
+            }
+            DaemonOperation::Restart { target, options } => {
+                gateway.select_config_dir(target.target_config_dir)?;
+                let save = options.save_defaults;
+                if !json {
+                    writeln!(out, "Restarting the local Gateway…")?;
+                    out.flush()?;
                 }
+                let gateway = gateway.restart(options.into(), save, None)?;
+                write_daemon_status(&mut out, json, lifecycle::DaemonStatus::Running { gateway })?;
+            }
+            DaemonOperation::Stop(target) => {
+                gateway.select_config_dir(target.target_config_dir)?;
+                let status = gateway.stop(None)?;
+                write_daemon_status(&mut out, json, status)?;
+            }
+            DaemonOperation::Status(target) => {
+                gateway.select_config_dir(target.target_config_dir)?;
+                write_daemon_status(&mut out, json, gateway.status()?)?;
             }
             DaemonOperation::Settings(options) => {
                 let settings = if options.save_defaults {
@@ -304,7 +338,7 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
         return Ok(());
     }
 
-    if let Command::Ui { config_dir } = args.command {
+    if let Command::Ui { config_dir, serve } = args.command {
         if !matches!(
             args.address.ip(),
             std::net::IpAddr::V4(Ipv4Addr::LOCALHOST)
@@ -319,7 +353,10 @@ fn run(args: Args, token_from_env: bool, address_is_default: bool) -> Result<(),
         drop(out);
         let show = |url: &str| open_ui(url, json);
         let gateway = lifecycle::LocalGateway::new(args.address, address_is_default, config_dir)?;
-        if let Some(running) = gateway.running() {
+        if !serve
+            && !web_ui::is_graphical()
+            && let Some(running) = gateway.running()
+        {
             show(&format!("http://{}/ui/", running.address))?;
         } else {
             startup_ui::serve(gateway, show)?;
@@ -731,6 +768,24 @@ fn open_ui(url: &str, json: bool) -> io::Result<()> {
     out.flush()?;
     if let Err(error) = web_ui::open(url) {
         eprintln!("ocagw: could not open browser: {error}");
+    }
+    Ok(())
+}
+
+fn write_daemon_status(
+    out: &mut impl Write,
+    json: bool,
+    status: lifecycle::DaemonStatus,
+) -> Result<(), CliError> {
+    if json {
+        write_json(out, &status)?;
+    } else {
+        match status {
+            lifecycle::DaemonStatus::Running { gateway } => {
+                writeln!(out, "Gateway is running at {}.", gateway.address)?;
+            }
+            lifecycle::DaemonStatus::Stopped => writeln!(out, "Gateway is stopped.")?,
+        }
     }
     Ok(())
 }

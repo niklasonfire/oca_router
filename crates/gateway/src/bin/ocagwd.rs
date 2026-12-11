@@ -15,7 +15,7 @@ use std::{
 use allenheath_sq::AllenHeathSq;
 use axum::{
     Json, Router,
-    extract::{Path as ApiPath, Request, State},
+    extract::{ConnectInfo, Path as ApiPath, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -31,8 +31,8 @@ use gateway::{
     config::ConfigFile,
     read_daemon_control_api_token,
     startup::{
-        INSTANCE_HEADER, RunningGateway, STARTUP_REQUEST_ENV, StartupOptions, StartupRequest,
-        StartupStore,
+        INSTANCE_HEADER, RunningGateway, SHUTDOWN_PATH, STARTUP_REQUEST_ENV, StartupOptions,
+        StartupRequest, StartupStore,
     },
 };
 use gateway_core::{
@@ -40,7 +40,7 @@ use gateway_core::{
     ProxyConfig, ProxyDevice, ProxyError, ProxyObject, ProxyTree,
 };
 use subtle::ConstantTimeEq;
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Notify};
 
 #[derive(Parser)]
 #[command(about = "Run the Gateway and serve the Control API")]
@@ -79,25 +79,33 @@ enum TestAdapter {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
     let args = Args::parse();
-    let store = args.managed_startup.then(|| {
-        let runtime_dir = std::env::var_os("RUNTIME_DIRECTORY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| args.config_dir.clone());
-        StartupStore::new(args.config_dir.clone(), runtime_dir)
-    });
-    let _runtime_lock = if store.is_some() {
-        fs::create_dir_all(&args.config_dir)?;
+    let startup_root = std::path::absolute(&args.config_dir)?;
+    let runtime_dir = if args.managed_startup {
+        std::env::var_os("RUNTIME_DIRECTORY").map(PathBuf::from)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| startup_root.clone());
+    let store = StartupStore::new(startup_root.clone(), runtime_dir);
+    let lock_runtime = || -> io::Result<fs::File> {
+        fs::create_dir_all(&startup_root)?;
         let lock = fs::File::options()
             .create(true)
             .write(true)
             .truncate(false)
-            .open(args.config_dir.join(".ocagwd-runtime.lock"))?;
+            .open(startup_root.join(".ocagwd-runtime.lock"))?;
         lock.try_lock().map_err(io::Error::from)?;
-        Some(lock)
-    } else {
-        None
+        Ok(lock)
     };
-    let (managed, options) = if let Some(store) = &store {
+    let runtime_lock = match lock_runtime() {
+        Ok(lock) => Some(lock),
+        Err(error) if !args.managed_startup && error.kind() == io::ErrorKind::PermissionDenied => {
+            eprintln!("ocagwd: warning: could not publish local lifecycle state: {error}");
+            None
+        }
+        Err(error) => return Err(error),
+    };
+    let (instance, options) = if args.managed_startup {
         let request = if let Ok(request) = std::env::var(STARTUP_REQUEST_ENV) {
             serde_json::from_str::<StartupRequest>(&request)?
         } else {
@@ -105,10 +113,11 @@ async fn main() -> io::Result<()> {
                 .take_request()?
                 .map_or_else(|| StartupRequest::new(StartupOptions::default()), Ok)?
         };
-        let defaults = store.defaults()?.overlay(request.options.clone());
-        (Some(request.instance), defaults)
+        let defaults = store.defaults()?.overlay(request.options);
+        (request.instance, defaults)
     } else {
-        (None, StartupOptions::default())
+        let options = StartupOptions::default();
+        (StartupRequest::new(options.clone())?.instance, options)
     };
     let options = options.overlay(StartupOptions {
         port: args.port,
@@ -118,10 +127,10 @@ async fn main() -> io::Result<()> {
         log_native_queue: args.log_native_queue.then_some(true),
         ..StartupOptions::default()
     });
-    let config_dir = options.config_dir(&args.config_dir);
+    let config_dir = options.config_dir(&startup_root);
     let file = ConfigFile::open(&config_dir)?;
     let mut config = file.load()?;
-    let settings = options.resolve(&args.config_dir, &config);
+    let settings = options.resolve(&startup_root, &config);
     if !args.managed_startup {
         // Preserve the settings a standalone ocagwd historically saved with
         // Proxy Devices. Managed launches resolve one-time flags separately.
@@ -148,6 +157,8 @@ async fn main() -> io::Result<()> {
     let token = load_or_create_control_api_token(&config_dir)?;
     let listener = TcpListener::bind(settings.address()).await?;
     let shutdown = shutdown_signal()?;
+    let stop = Arc::new(Notify::new());
+    let token: Arc<str> = token.into();
     let timeout = Duration::from_millis(u64::from(config.coda_legacy_reply_timeout_ms.get()));
     let linus64_timeout =
         Duration::from_millis(u64::from(config.coda_linus64_reply_timeout_ms.get()));
@@ -196,7 +207,7 @@ async fn main() -> io::Result<()> {
         .with_state(Arc::clone(&gateway));
     let app = if expose_lan {
         app.layer(middleware::from_fn_with_state(
-            Arc::<str>::from(token),
+            Arc::clone(&token),
             require_bearer_token,
         ))
     } else {
@@ -207,25 +218,46 @@ async fn main() -> io::Result<()> {
             "ocagwd: warning: --expose-lan is for trusted networks only. The bearer token travels in cleartext HTTP."
         );
     }
-    let app = if let (Some(store), Some(instance)) = (store, managed) {
+    let publish_runtime = || -> io::Result<bool> {
+        if runtime_lock.is_none() {
+            return Ok(false);
+        }
         let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
-        store.publish(&RunningGateway {
+        match store.publish(&RunningGateway {
             instance: instance.clone(),
             pid: std::process::id(),
             address,
             settings,
-        })?;
-        app.layer(middleware::from_fn(move |request, next: Next| {
-            let instance = instance.clone();
-            async move {
-                let mut response = next.run(request).await;
-                response.headers_mut().insert(
-                    INSTANCE_HEADER,
-                    instance.parse().expect("instance id is hexadecimal"),
-                );
-                response
+        }) {
+            Ok(()) => Ok(true),
+            Err(error) if !args.managed_startup => {
+                eprintln!("ocagwd: warning: could not publish local lifecycle state: {error}");
+                Ok(false)
             }
-        }))
+            Err(error) => Err(error),
+        }
+    };
+    let app = if publish_runtime()? {
+        let local_stop = Router::new()
+            .route(SHUTDOWN_PATH, post(request_shutdown))
+            .with_state(ManagedShutdown {
+                token,
+                instance: instance.clone(),
+                stop: Arc::clone(&stop),
+            })
+            .layer(middleware::from_fn(require_loopback_host));
+        app.merge(local_stop)
+            .layer(middleware::from_fn(move |request, next: Next| {
+                let instance = instance.clone();
+                async move {
+                    let mut response = next.run(request).await;
+                    response.headers_mut().insert(
+                        INSTANCE_HEADER,
+                        instance.parse().expect("instance id is hexadecimal"),
+                    );
+                    response
+                }
+            }))
     } else {
         app
     };
@@ -235,13 +267,49 @@ async fn main() -> io::Result<()> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown)
+    .with_graceful_shutdown(async move {
+        tokio::select! {
+            _ = shutdown => {}
+            _ = stop.notified() => {}
+        }
+    })
     .await;
     polling.abort();
     tokio::task::spawn_blocking(move || gateway.shutdown())
         .await
         .map_err(io::Error::other)?;
     result
+}
+
+#[derive(Clone)]
+struct ManagedShutdown {
+    token: Arc<str>,
+    instance: String,
+    stop: Arc<Notify>,
+}
+
+async fn request_shutdown(
+    State(state): State<ManagedShutdown>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> StatusCode {
+    if !peer.ip().to_canonical().is_loopback() {
+        return StatusCode::NOT_FOUND;
+    }
+    if !bearer_token(&headers)
+        .is_some_and(|presented| bool::from(state.token.as_bytes().ct_eq(presented)))
+    {
+        return StatusCode::UNAUTHORIZED;
+    }
+    if headers
+        .get(INSTANCE_HEADER)
+        .and_then(|value| value.to_str().ok())
+        != Some(state.instance.as_str())
+    {
+        return StatusCode::PRECONDITION_FAILED;
+    }
+    state.stop.notify_one();
+    StatusCode::ACCEPTED
 }
 
 fn shutdown_signal() -> io::Result<impl Future<Output = ()>> {

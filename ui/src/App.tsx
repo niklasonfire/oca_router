@@ -32,6 +32,8 @@ export function App({ request }: { request?: ControlRequest }) {
 
   const refresh = () => setRevision((n) => n + 1);
 
+  const managementUrl = localManagementUrl(window.location);
+
   useEffect(() => {
     const controller = new AbortController();
     setOverview({ kind: "loading" });
@@ -71,6 +73,7 @@ export function App({ request }: { request?: ControlRequest }) {
         <div class="masthead-inner">
           <span class="brand-mark" aria-hidden="true"><i /><i /><i /></span>
           <span>OCA Router</span>
+          {managementUrl && <a class="gateway-management" href={managementUrl}>Gateway lifecycle</a>}
         </div>
       </header>
       <main>
@@ -212,4 +215,12 @@ function DeviceTable({
       </table>
     </div>
   );
+}
+
+function localManagementUrl(location: Location): string | undefined {
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)) return;
+  const port = new URLSearchParams(location.search).get("manage");
+  if (port && /^[0-9]{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65535) {
+    return `http://127.0.0.1:${Number(port)}/`;
+  }
 }
