@@ -1,0 +1,23 @@
+[package]
+name = "oca-router-desktop"
+version = "0.1.0"
+edition = "2024"
+description = "FOH WebUI for the OCA Router Gateway"
+license = "MIT"
+rust-version = "1.93"
+
+# Desktop webview dependencies stay out of Gateway and Raspberry Pi builds.
+[workspace]
+resolver = "3"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "=2.13.0", features = [] }
+ureq = { version = "3.4", default-features = false }
+
+[profile.release]
+strip = true
