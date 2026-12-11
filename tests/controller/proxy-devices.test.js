@@ -1637,12 +1637,34 @@ test('LINUS6.4 OCP.1 exposes settings, repeated actions, snapshots, identity and
   const voltage = object('Channel 1/Telemetry/Output Voltage', 'OcaFloat32Sensor');
   await assert.rejects(voltage.GetReading(), deviceError);
   assert.deepEqual(await sqChange(voltage, 'OnReadingChanged', () => setFrontPanel(simulator,
-    'readback {"V1":-24.5,"S8":-50,"DANTELOCK":true,"DANTEFS":"48K"}'), 'Output Voltage'),
+    'readback {"V1":-24.5,"S8":-50,"DANTELOCK":true,"DANTEFS":"48K","TEMP":33}'), 'Output Voltage'),
     [-24.5, 'CurrentChanged']);
+  assert.deepEqual([...(await reading('Telemetry/Temperature', 'Float32'))], [33, -64, 192]);
   assert.equal((await reading('Telemetry/Input 8 Level', 'Float32')).item(0), -50);
   assert.equal(await reading('Telemetry/Dante Sample Rate', 'String'), '48K');
   await submit(action('Pilot Detector/Select Dante Source'), { input: 8 });
   assert.equal((await reading('Pilot Detector/Source ID', 'Float32')).item(0), 308);
+  const telemetry = { TEMP: 33, SMPS: 238, SMPS_RAIL: -90, PILOTLEVEL: -50 };
+  for (let input = 1; input <= 8; input++) telemetry[`S${input}`] = -50;
+  for (let output = 1; output <= 4; output++) {
+    for (const [field, value] of Object.entries({
+      V: -24.5, I: 0.25, GRRMS: -8, GRPK: -7, GR1DYN: -6, GR2DYN: -5, GRAMP: -4,
+      Z: 8, Zf: 20000,
+    })) {
+      telemetry[`${field}${output}`] = value;
+    }
+  }
+  await setFrontPanel(simulator, `readback ${JSON.stringify(telemetry)}`);
+  await delay(450);
+  assert.deepEqual([...(await reading('Telemetry/Power Supply Reading', 'Float32'))], [238, -256, 768]);
+  const floatSensors = [...objects].filter(([, sensor]) => sensor.constructor.ClassName === 'OcaFloat32Sensor');
+  assert.equal(floatSensors.length, 50);
+  for (const [path, sensor] of floatSensors) {
+    const [value, min, max] = await sensor.GetReading();
+    assert.ok(Number.isFinite(value) && min <= value && value <= max, path);
+    assert.ok(Number.isInteger(Math.log2(max - min)) && max - min <= 65_536, path);
+  }
+
   await assert.rejects(object('Pilot Source', 'OcaSwitch').GetPosition(), deviceError);
   await setFrontPanel(simulator, 'readback {"V1":-23,"AES2FS":"Unknown"}');
   await delay(450);

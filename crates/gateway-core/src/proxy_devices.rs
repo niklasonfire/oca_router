@@ -674,7 +674,7 @@ fn object_spec(object: &ProfileObject, bindings: &mut PropertyBindings) -> Objec
                 PropertyClass::Delay { .. }
                 | PropertyClass::Frequency { .. }
                 | PropertyClass::FloatActuator { .. }
-                | PropertyClass::FloatSensor => {
+                | PropertyClass::FloatSensor { .. } => {
                     let (min, max) = property.class.scalar_range().unwrap();
                     let spec = Float32ValueSpec {
                         initial: 0.0_f32.clamp(min, max),
