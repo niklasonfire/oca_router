@@ -77,7 +77,10 @@ pub(crate) static PROFILE: LazyLock<Arc<DeviceProfile>> = LazyLock::new(|| {
             4303,
             "Fallback Time",
             "fallback-time",
-            PropertyClass::UNBOUNDED_FLOAT_SENSOR,
+            PropertyClass::FloatSensor {
+                min: 0.0,
+                max: 65_536.0,
+            },
         ),
         leaf(4304, "Select Primary Source", "select-primary", JsonAction),
         leaf(
@@ -118,7 +121,10 @@ pub(crate) static PROFILE: LazyLock<Arc<DeviceProfile>> = LazyLock::new(|| {
                     4335,
                     "Source ID",
                     "pilot-source-id",
-                    PropertyClass::UNBOUNDED_FLOAT_SENSOR,
+                    PropertyClass::FloatSensor {
+                        min: 0.0,
+                        max: 1024.0,
+                    },
                 ),
                 leaf(
                     4336,

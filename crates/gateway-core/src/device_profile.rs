@@ -217,11 +217,6 @@ pub enum PropertyClass {
 pub const MAX_PROPERTY_TEXT: u16 = 4096;
 
 impl PropertyClass {
-    pub const UNBOUNDED_FLOAT_SENSOR: Self = Self::FloatSensor {
-        min: f32::MIN,
-        max: f32::MAX,
-    };
-
     pub fn is_action(self) -> bool {
         matches!(self, Self::JsonAction)
     }

@@ -10,16 +10,24 @@ pub(crate) const IDENTITY: &str = "get_device_info";
 const READBACK_PREFIX: &str = "readback/";
 const IDENTITY_PREFIX: &str = "identity/";
 
-const OUTPUT_METRICS: &[(&str, &str)] = &[
-    ("V", "Output Voltage"),
-    ("I", "Output Current"),
-    ("GRRMS", "RMS Gain Reduction"),
-    ("GRPK", "Peak Gain Reduction"),
-    ("GR1DYN", "Dynamics 1 Gain Reduction"),
-    ("GR2DYN", "Dynamics 2 Gain Reduction"),
-    ("GRAMP", "Amplifier Gain Reduction"),
-    ("Z", "Load Impedance"),
-    ("Zf", "Impedance Frequency"),
+// Display ranges in Native Device values. Binary spans keep linear scale steps representable.
+const LEVEL: PropertyClass = float_sensor(-128.0, 128.0);
+const POWER_SUPPLY: PropertyClass = float_sensor(-256.0, 768.0);
+
+const fn float_sensor(min: f32, max: f32) -> PropertyClass {
+    PropertyClass::FloatSensor { min, max }
+}
+
+const OUTPUT_METRICS: &[(&str, &str, PropertyClass)] = &[
+    ("V", "Output Voltage", float_sensor(-128.0, 384.0)),
+    ("I", "Output Current", float_sensor(-64.0, 192.0)),
+    ("GRRMS", "RMS Gain Reduction", LEVEL),
+    ("GRPK", "Peak Gain Reduction", LEVEL),
+    ("GR1DYN", "Dynamics 1 Gain Reduction", LEVEL),
+    ("GR2DYN", "Dynamics 2 Gain Reduction", LEVEL),
+    ("GRAMP", "Amplifier Gain Reduction", LEVEL),
+    ("Z", "Load Impedance", float_sensor(0.0, 1024.0)),
+    ("Zf", "Impedance Frequency", float_sensor(0.0, 65_536.0)),
 ];
 
 const DEVICE_METRICS: &[(&str, &str, PropertyClass)] = &[
@@ -30,25 +38,9 @@ const DEVICE_METRICS: &[(&str, &str, PropertyClass)] = &[
         "Average Limiter Active",
         PropertyClass::BooleanSensor,
     ),
-    // Use a display range for the temperature sensor instead of the Float32 limits.
-    (
-        "TEMP",
-        "Temperature",
-        PropertyClass::FloatSensor {
-            min: -64.0,
-            max: 192.0,
-        },
-    ),
-    (
-        "SMPS",
-        "Power Supply Reading",
-        PropertyClass::UNBOUNDED_FLOAT_SENSOR,
-    ),
-    (
-        "SMPS_RAIL",
-        "Power Supply Rail",
-        PropertyClass::UNBOUNDED_FLOAT_SENSOR,
-    ),
+    ("TEMP", "Temperature", float_sensor(-64.0, 192.0)),
+    ("SMPS", "Power Supply Reading", POWER_SUPPLY),
+    ("SMPS_RAIL", "Power Supply Rail", POWER_SUPPLY),
     (
         "SMPS_DCERR",
         "Power Supply DC Error",
@@ -57,11 +49,7 @@ const DEVICE_METRICS: &[(&str, &str, PropertyClass)] = &[
     ("DANTELOCK", "Dante Lock", PropertyClass::BooleanSensor),
     ("DANTEFS", "Dante Sample Rate", PropertyClass::StringSensor),
     ("ACTIVESOURCE", "Active Source", PropertyClass::StringSensor),
-    (
-        "PILOTLEVEL",
-        "Pilot Level",
-        PropertyClass::UNBOUNDED_FLOAT_SENSOR,
-    ),
+    ("PILOTLEVEL", "Pilot Level", LEVEL),
     (
         "PILOTPRESENT",
         "Pilot Present",
@@ -87,13 +75,7 @@ fn device_metrics() -> impl Iterator<Item = (String, String, PropertyClass)> {
     DEVICE_METRICS
         .iter()
         .map(|&(field, role, class)| (field.into(), role.into(), class))
-        .chain((1..=8).map(|id| {
-            (
-                format!("S{id}"),
-                format!("Input {id} Level"),
-                PropertyClass::UNBOUNDED_FLOAT_SENSOR,
-            )
-        }))
+        .chain((1..=8).map(|id| (format!("S{id}"), format!("Input {id} Level"), LEVEL)))
         .chain((1..=4).flat_map(|id| {
             [
                 (
@@ -133,12 +115,12 @@ pub(crate) fn channel_objects(channel: u8, ono: u32) -> Vec<ProfileObject> {
     OUTPUT_METRICS
         .iter()
         .enumerate()
-        .map(|(index, (field, role))| {
+        .map(|(index, &(field, role, class))| {
             leaf(
                 ono + index as u32,
-                *role,
+                role,
                 format!("{READBACK_PREFIX}{field}{channel}"),
-                PropertyClass::UNBOUNDED_FLOAT_SENSOR,
+                class,
             )
         })
         .collect()
@@ -180,13 +162,8 @@ pub(crate) fn readback_sample(reply: &Value) -> PropertySample {
     device_metrics()
         .map(|(field, _, class)| metric(READBACK_PREFIX, reply, &field, class))
         .chain((1..=crate::profile::OUTPUTS).flat_map(|channel| {
-            OUTPUT_METRICS.iter().map(move |(stem, _)| {
-                metric(
-                    READBACK_PREFIX,
-                    reply,
-                    &format!("{stem}{channel}"),
-                    PropertyClass::UNBOUNDED_FLOAT_SENSOR,
-                )
+            OUTPUT_METRICS.iter().map(move |&(stem, _, class)| {
+                metric(READBACK_PREFIX, reply, &format!("{stem}{channel}"), class)
             })
         }))
         .collect()
