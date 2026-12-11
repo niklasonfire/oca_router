@@ -15,6 +15,8 @@ const MAX_REPLY_TIMEOUT_MS: u32 = 5_000;
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub scan_targets: Vec<SocketAddrV4>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linus64_scan_subnet: Option<coda_linus64::ScanSubnet>,
     pub coda_legacy_reply_timeout_ms: std::num::NonZeroU32,
     pub coda_linus64_reply_timeout_ms: std::num::NonZeroU32,
     pub allenheath_sq_reply_timeout_ms: std::num::NonZeroU32,
@@ -34,6 +36,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             scan_targets: Vec::new(),
+            linus64_scan_subnet: None,
             coda_legacy_reply_timeout_ms: std::num::NonZeroU32::new(
                 coda_legacy::DEFAULT_REPLY_TIMEOUT_MS,
             )

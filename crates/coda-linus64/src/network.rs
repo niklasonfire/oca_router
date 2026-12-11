@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use gateway_core::{Endpoint, MacAddress};
+use gateway_core::{Adapter, Endpoint, MacAddress};
 use native_io::Interaction;
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -50,6 +50,15 @@ impl CodaLinus64 {
             .map_err(|detail| io::Error::new(io::ErrorKind::InvalidInput, detail))?;
 
         let destination = Endpoint::from(SocketAddr::V4(target));
+        // The Gateway already holds the original Endpoint's gate. Protect the
+        // destination across preflight and verification when it is different.
+        let _destination_probe = match (destination != *original)
+            .then(|| self.scan_probe_gate(&destination))
+            .flatten()
+        {
+            Some(gate) => Some(gate.lock_owned().await),
+            None => None,
+        };
         // A previous attempt may have moved the amplifier without saving the Endpoint.
         // Query the destination before sending anything to the recorded address.
         let source = match self

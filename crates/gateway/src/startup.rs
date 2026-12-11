@@ -60,6 +60,7 @@ impl StartupOptions {
             linus64_scan_subnet: self
                 .linus64_scan_subnet
                 .clone()
+                .or_else(|| config.linus64_scan_subnet.map(String::from))
                 .filter(|value| !value.is_empty()),
         }
     }
@@ -87,6 +88,24 @@ impl StartupSettings {
             log_proxy_startup: Some(self.log_proxy_startup),
             linus64_scan_subnet: Some(self.linus64_scan_subnet.clone().unwrap_or_default()),
         }
+    }
+
+    pub fn linus64_subnet(&self) -> io::Result<Option<coda_linus64::ScanSubnet>> {
+        let Some(subnet) = self.linus64_scan_subnet.as_deref() else {
+            return Ok(None);
+        };
+        if !cfg!(target_os = "linux") {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "LINUS6.4 subnet Scan requires Linux",
+            ));
+        }
+        subnet.parse().map(Some).map_err(|detail| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("LINUS6.4 Scan subnet: {detail}"),
+            )
+        })
     }
 
     pub fn address(&self) -> SocketAddrV4 {

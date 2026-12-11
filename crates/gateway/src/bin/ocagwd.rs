@@ -54,6 +54,10 @@ struct Args {
     config_dir: PathBuf,
     #[arg(long, value_name = "IP:PORT")]
     scan_target: Vec<SocketAddrV4>,
+    /// Enable LINUS6.4 Scan on a local IPv4 subnet (/24 to /30)
+    #[cfg(target_os = "linux")]
+    #[arg(long, value_name = "IP/PREFIX")]
+    linus64_scan_subnet: Option<coda_linus64::ScanSubnet>,
     /// Log Scan requests, queued Native Device transactions, and shared property reads
     #[arg(long)]
     log_native_queue: bool,
@@ -120,6 +124,8 @@ async fn main() -> io::Result<()> {
         port: args.port,
         expose_lan: (args.expose_lan || args.loopback_only).then_some(args.expose_lan),
         scan_targets: (!args.scan_target.is_empty()).then_some(args.scan_target),
+        #[cfg(target_os = "linux")]
+        linus64_scan_subnet: args.linus64_scan_subnet.map(String::from),
         log_proxy_startup: args.log_proxy_startup.then_some(true),
         log_native_queue: args.log_native_queue.then_some(true),
         ..StartupOptions::default()
@@ -134,12 +140,7 @@ async fn main() -> io::Result<()> {
         config.control_api_port = settings.port;
         config.control_api_expose_lan = settings.expose_lan;
     }
-    if settings.linus64_scan_subnet.is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "this ocagwd build does not support --linus64-scan-subnet",
-        ));
-    }
+    let linus64_scan_subnet = settings.linus64_subnet()?;
     let proxy_config = ProxyConfig::new(
         config.gateway_name.clone(),
         config.proxy_port_min,
@@ -167,7 +168,7 @@ async fn main() -> io::Result<()> {
     let sq_timeout = Duration::from_millis(u64::from(config.allenheath_sq_reply_timeout_ms.get()));
     let mut built_in_adapters: Vec<Box<dyn Adapter>> = vec![
         Box::new(CodaLegacy::new(settings.scan_targets.clone()).with_reply_timeout(timeout)),
-        Box::new(CodaLinus64::new(linus64_timeout)),
+        Box::new(CodaLinus64::new(linus64_timeout).with_scan_subnet(linus64_scan_subnet)),
         Box::new(AllenHeathSq::new(sq_timeout)),
     ];
     if let Some(TestAdapter::CodaLegacyNoid) = args.test_adapter {
@@ -519,6 +520,12 @@ fn proxy_error(mac: MacAddress, error: ProxyError) -> ApiError {
         ProxyError::UnknownMac => (
             StatusCode::NOT_FOUND,
             format!("unknown MAC {mac}. Run ocagw scan first."),
+        ),
+        ProxyError::UnverifiedScanCandidate => (
+            StatusCode::NOT_FOUND,
+            format!(
+                "The latest Scan did not verify Native Device {mac}. Run ocagw scan again or set up by Endpoint."
+            ),
         ),
         ProxyError::AlreadySetUp => (
             StatusCode::CONFLICT,

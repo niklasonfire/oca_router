@@ -139,7 +139,9 @@ impl LocalGateway {
             }
             result => result?,
         };
-        Ok(options.resolve(&self.root, &config))
+        let settings = options.resolve(&self.root, &config);
+        settings.linus64_subnet()?;
+        Ok(settings)
     }
 
     pub(super) fn save_defaults(&self, overrides: StartupOptions) -> io::Result<StartupSettings> {

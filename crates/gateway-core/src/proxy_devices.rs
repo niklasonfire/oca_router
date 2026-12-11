@@ -159,6 +159,7 @@ fn deserialize_endpoint<'de, D: Deserializer<'de>>(deserializer: D) -> Result<En
 #[derive(Debug)]
 pub enum ProxyError {
     UnknownMac,
+    UnverifiedScanCandidate,
     AlreadySetUp,
     StaticIpv4InProgress,
     NotSetUp,
@@ -283,6 +284,8 @@ impl Gateway {
                     settings: setup.settings.clone(),
                     session: None,
                     rediscovery_backoff: None,
+                    eligible_for_mac_setup: true,
+                    last_static_ipv4_change: None,
                     transactions,
                     values: Arc::default(),
                 },
@@ -350,6 +353,9 @@ impl Gateway {
                 }
             };
             return Ok(proxy.summary(mac, &state.devices[&mac]));
+        }
+        if !device.eligible_for_mac_setup {
+            return Err(ProxyError::UnverifiedScanCandidate);
         }
         if device
             .profile

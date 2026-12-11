@@ -67,6 +67,8 @@ pub struct DiscoveredDevice {
     pub device: NativeDevice,
     pub endpoint: Endpoint,
     pub profile: Option<Arc<DeviceProfile>>,
+    /// Optional Adapter-rendered text for OcaDeviceManager.DeviceRevisionID.
+    pub revision: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -192,6 +194,21 @@ pub trait Adapter: Send + Sync {
     /// Return the addresses from this Device Profile to poll, in request order.
     fn poll_set(&self, profile: &DeviceProfile) -> Vec<ObjectAddress>;
     async fn scan(&self) -> io::Result<Vec<DiscoveredDevice>>;
+    /// Gate shared with a unicast Scan probe to the same Endpoint, when applicable.
+    /// The Gateway waits for it before starting the native exchange deadline.
+    fn scan_probe_gate(&self, _endpoint: &Endpoint) -> Option<Arc<AsyncMutex<()>>> {
+        None
+    }
+    /// Whether a successful Scan can treat a missing reply from this Endpoint
+    /// as a reachability change. Adapters scanning a bounded scope override this.
+    fn scan_covers_endpoint(&self, _endpoint: &Endpoint) -> bool {
+        true
+    }
+    /// A successful Scan has probed every covered Endpoint and can invalidate
+    /// setup candidates it no longer verifies.
+    fn scan_verifies_candidates(&self) -> bool {
+        false
+    }
     async fn probe(&self, endpoint: &Endpoint, mac: MacAddress) -> io::Result<()>;
     async fn read_property(
         &self,
@@ -318,6 +335,17 @@ impl RegisteredAdapter {
         let _wire = self.wire.read().await;
         exchange.await
     }
+
+    async fn exchange_at<T>(&self, endpoint: &Endpoint, exchange: impl Future<Output = T>) -> T {
+        self.exchange(async {
+            let _probe = match self.adapter.scan_probe_gate(endpoint) {
+                Some(gate) => Some(gate.lock_owned().await),
+                None => None,
+            };
+            exchange.await
+        })
+        .await
+    }
 }
 
 #[derive(Default)]
@@ -373,13 +401,20 @@ struct KnownDevice {
     status: DeviceStatus,
     profile: Option<Arc<DeviceProfile>>,
     reachable: bool,
+    // A definitive Scan can revoke setup admission independently of liveness.
+    eligible_for_mac_setup: bool,
     adapter: usize,
     endpoint: Endpoint,
+    last_static_ipv4_change: Option<std::time::Instant>,
     settings: AdapterSettings,
     session: Option<SessionBinding>,
     rediscovery_backoff: Option<RediscoveryBackoff>,
     transactions: Arc<TransactionQueue>,
     values: Arc<ValueCache>,
+}
+
+fn usable_device_revision(revision: Option<String>) -> Option<String> {
+    revision.filter(|value| value.len() <= oca_device::oca_classes::storage::DEFAULT_TEXT_CAPACITY)
 }
 
 impl Gateway {
