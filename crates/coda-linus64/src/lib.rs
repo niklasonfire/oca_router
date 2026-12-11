@@ -596,6 +596,15 @@ fn decode_identity(reply: &Value) -> io::Result<ReportedIdentity> {
     })
 }
 
+fn matches_reply(reply: &Value, command: &str, channel: Option<u8>) -> bool {
+    reply["command"].as_str() == Some(command)
+        && channel.is_none_or(|channel| {
+            // Firmware V1.6 omits the channel when it rejects an unknown command.
+            reply["channel"].as_u64() == Some(u64::from(channel))
+                || (reply.get("channel").is_none() && reply["status"].as_str() == Some("Error"))
+        })
+}
+
 fn invalid_reply(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }

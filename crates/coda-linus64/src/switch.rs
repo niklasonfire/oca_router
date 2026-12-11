@@ -6,7 +6,7 @@ use gateway_core::{
 };
 use serde_json::{Value, json};
 
-use crate::{CodaLinus64, invalid_reply, operations::WireRequest, profile::OUTPUTS};
+use crate::{CodaLinus64, invalid_reply, matches_reply, operations::WireRequest, profile::OUTPUTS};
 
 const ENABLE_POSITIONS: &[&str] = &["Disabled", "Enabled"];
 const PILOT_POSITIONS: &[&str] = &[
@@ -109,12 +109,11 @@ impl SwitchProperty {
 
     pub fn match_reply(self, write: bool, reply: &Value) -> Option<io::Result<u16>> {
         let (command, field) = self.wire_fields(write);
-        if reply["command"].as_str() != Some(command) {
-            return None;
-        }
-        if let Self::SineMeasurement(channel) = self
-            && reply["channel"].as_u64() != Some(u64::from(channel))
-        {
+        let channel = match self {
+            Self::SineMeasurement(channel) => Some(channel),
+            _ => None,
+        };
+        if !matches_reply(reply, command, channel) {
             return None;
         }
         if reply["status"].as_str() != Some("OK") {
