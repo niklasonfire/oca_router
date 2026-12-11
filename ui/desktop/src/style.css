@@ -1,0 +1,41 @@
+.gateway-connect {
+  max-width: 32rem;
+  margin: clamp(2rem, 8vh, 6rem) auto;
+}
+
+.gateway-connect form {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+
+.gateway-connect label {
+  font-weight: 600;
+}
+
+.gateway-connect input {
+  font: inherit;
+  color: inherit;
+  padding: 0.6em 0.75em;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 0.35rem;
+}
+
+.gateway-connect form p {
+  margin: 0 0 0.5rem;
+}
+
+.gateway-connect button {
+  justify-self: start;
+  margin-top: 0.5rem;
+}
+
+.gateway-session {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0.75rem max(1.25rem, calc((100% - 75rem) / 2));
+}

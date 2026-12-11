@@ -1,0 +1,52 @@
+{
+  "productName": "OCA Router",
+  "mainBinaryName": "oca-router-foh",
+  "version": "0.1.0",
+  "identifier": "com.github.niklasonfire.oca-router",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run build",
+    "frontendDist": "../dist",
+    "beforeBundleCommand": "python3 ../../scripts/package-desktop-notices.py"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "OCA Router",
+        "width": 1100,
+        "height": 700
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb"
+    ],
+    "icon": [
+      "icons/icon.png"
+    ],
+    "license": "MIT",
+    "licenseFile": "../../../LICENSE",
+    "homepage": "https://github.com/niklasonfire/oca_router",
+    "category": "Music",
+    "shortDescription": "FOH WebUI for the OCA Router Gateway",
+    "longDescription": "Connect to an OCA Router Gateway and inspect its Proxy Devices.",
+    "publisher": "OCA Router contributors",
+    "linux": {
+      "deb": {
+        "section": "sound",
+        "files": {
+          "/usr/share/doc/oca-router/copyright": "../../../LICENSE",
+          "/usr/share/doc/oca-router/LICENSE-PREACT.txt": "../dist/LICENSE-PREACT.txt",
+          "/usr/share/doc/oca-router/LICENSE-TAURI.txt": "../dist/LICENSE-TAURI.txt",
+          "/usr/share/doc/oca-router/third-party": "gen/notices"
+        }
+      }
+    }
+  }
+}

@@ -10,7 +10,7 @@ use crate::{
     CodaLinus64, LinusExchange,
     channel::{ChannelKind, ChannelProperty},
     controls::{fits_json_property, invalid, same_number},
-    invalid_reply,
+    invalid_reply, matches_reply,
     network::validate_static_ipv4,
     profile::{GAIN_STEPS_PER_DB, MAX_GAIN_DB, MIN_GAIN_DB, OUTPUTS, PROFILE},
 };
@@ -40,10 +40,7 @@ impl WireRequest {
     }
 
     pub fn matches(&self, reply: &Value) -> bool {
-        reply["command"].as_str() == Some(self.command)
-            && self
-                .channel
-                .is_none_or(|channel| reply["channel"].as_u64() == Some(channel.into()))
+        matches_reply(reply, self.command, self.channel)
     }
 
     pub fn check_status(&self, reply: &Value) -> io::Result<()> {

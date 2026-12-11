@@ -58,14 +58,19 @@ Include evidence such as a front-panel observation, screenshot or redacted log.
 | First run | Checks to add |
 | --- | --- |
 | `coda-legacy` / `LINUS14D` | Read and write Gain and Mute on all four channels. Confirm physical channel numbering with distinct values and record the Legacy read-back. Use the [v0.1 runbook](v0.1-hardware.md) for Pi 2 and native channel-numbering diagnostics. |
-| `coda-linus64` / `LINUS6.4` | Use Endpoint setup. Start with firmware `4.20` if available and record the installed version. Check Gain and Mute on all outputs, Standby and Fallback Enable in both positions, and Pilot Source with an Analog and a LiNET selection. Read the Sine Impedance Measurement enable state on every output. Schedule the enable write as an additional check on a fixture prepared for intentional output excitation. |
+| `coda-linus64` / `LINUS6.4` | Use Endpoint setup. Start with firmware `4.20` if available and record the installed version. Check Gain and Mute on all outputs. Check Standby and Fallback Enable in both positions. Read the Sine Impedance Measurement enable state on every output. Schedule the enable write as an additional check on a fixture prepared for intentional output excitation. |
 
 Give extra checks stable IDs. For the LINUS6.4, use a separate check for the
 static IPv4 move on an isolated network with a verified free address and a way
 to restore the original settings. Use the [LINUS6.4 command matrix](../linus64-command-matrix.md)
 to select any additional Native command tests and record those under their own
-IDs. For Pilot Source and Fallback Enable, a property pass verifies the selector
-or enable state. Actual failover needs its own check with suitable inputs.
+IDs. For Fallback Enable, a property pass verifies the enable state. Actual
+failover needs its own check with suitable inputs.
+
+Treat Pilot Detector settings and Pilot Source selection as additional
+LINUS6.4 checks. A source read-back verifies the selector value. Physical
+routing requires an independent observation with a known input signal.
+[Pilot Detector hardware verification](../linus64-command-matrix.md#pilot-detector-hardware-verification)
 
 ## Record results for GitHub
 
