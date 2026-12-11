@@ -18,19 +18,23 @@ use nix::{
 static TEST_GATEWAY: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 struct LocalGateway {
+    _guard: std::sync::MutexGuard<'static, ()>,
     directory: tempfile::TempDir,
     address: SocketAddr,
 }
 
 impl LocalGateway {
     fn new() -> Self {
+        let guard = TEST_GATEWAY
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let directory = tempfile::tempdir().unwrap();
         let executable = directory.path().join("ocagw");
         fs::copy(env!("CARGO_BIN_EXE_ocagw"), &executable).unwrap();
         let wrapper = directory.path().join("ocagwd");
         fs::write(
             &wrapper,
-            "#!/bin/sh\nprintf '%s' \"$$\" > \"$TEST_DAEMON_PID\"\nexec \"$TEST_DAEMON\" \"$@\"\n",
+            "#!/bin/sh\nif [ \"$1\" = --help ]; then exec \"$TEST_DAEMON\" \"$@\"; fi\nprintf '%s' \"$$\" > \"$TEST_DAEMON_PID\"\nexec \"$TEST_DAEMON\" \"$@\"\n",
         )
         .unwrap();
         fs::set_permissions(wrapper, fs::Permissions::from_mode(0o755)).unwrap();
@@ -38,7 +42,11 @@ impl LocalGateway {
             .unwrap()
             .local_addr()
             .unwrap();
-        Self { directory, address }
+        Self {
+            _guard: guard,
+            directory,
+            address,
+        }
     }
 
     fn cli(&self) -> Command {
@@ -48,6 +56,8 @@ impl LocalGateway {
             .arg(self.address.to_string())
             .env("TEST_DAEMON", env!("CARGO_BIN_EXE_ocagwd"))
             .env("TEST_DAEMON_PID", self.pid_file())
+            .env("XDG_STATE_HOME", self.directory.path())
+            .env_remove("OCAGW_ADDRESS")
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY");
         command
@@ -74,9 +84,6 @@ impl Drop for LocalGateway {
 
 #[test]
 fn cli_starts_a_detached_gateway_and_waits_for_the_control_api() {
-    let _guard = TEST_GATEWAY
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
     let gateway = LocalGateway::new();
     let output = gateway
         .cli()
@@ -105,9 +112,6 @@ fn cli_starts_a_detached_gateway_and_waits_for_the_control_api() {
 
 #[test]
 fn startup_page_waits_for_readiness_before_handing_off_to_the_overview() {
-    let _guard = TEST_GATEWAY
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
     let gateway = LocalGateway::new();
     let mut launcher = Launcher(
         gateway
@@ -202,4 +206,114 @@ fn http_client() -> ureq::Agent {
         .timeout_global(Some(Duration::from_secs(5)))
         .build()
         .new_agent()
+}
+
+#[test]
+fn cli_starts_an_ephemeral_port_without_saving_one_time_overrides() {
+    let gateway = LocalGateway::new();
+    let execute = |args: &[&str]| {
+        let output = Command::new(gateway.directory.path().join("ocagw"))
+            .args(args)
+            .env("XDG_STATE_HOME", gateway.directory.path())
+            .env_remove("OCAGW_ADDRESS")
+            .env("TEST_DAEMON", env!("CARGO_BIN_EXE_ocagwd"))
+            .env("TEST_DAEMON_PID", gateway.pid_file())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+
+    let saved = execute(&["daemon", "settings", "--port", "12042", "--save-defaults"]);
+    assert_eq!(saved["port"], 12042);
+    // An administrator can create the lock before the service account uses it.
+    // The owner of the Gateway state directory must be able to lock a readable
+    // lock file and atomically replace the defaults.
+    fs::set_permissions(
+        gateway.directory.path().join("gateway/.ocagw-start.lock"),
+        fs::Permissions::from_mode(0o444),
+    )
+    .unwrap();
+    let saved = execute(&["daemon", "settings", "--port", "12042", "--save-defaults"]);
+    assert_eq!(saved["port"], 12042);
+    let status = execute(&["daemon", "start", "--port", "0", "--log-proxy-startup"]);
+    let address: SocketAddr = status["address"].as_str().unwrap().parse().unwrap();
+    assert_ne!(address.port(), 0);
+    assert_ne!(address.port(), 12042);
+    assert_eq!(status["settings"]["port"], 0);
+    assert_eq!(status["settings"]["log_proxy_startup"], true);
+    assert!(
+        http_client()
+            .get(format!("http://{address}/openapi.json"))
+            .call()
+            .is_ok()
+    );
+
+    let defaults = execute(&["daemon", "settings"]);
+    assert_eq!(defaults["port"], 12042);
+    assert_eq!(defaults["log_proxy_startup"], false);
+}
+
+#[test]
+fn startup_page_shows_effective_options_and_saves_explicit_defaults() {
+    let gateway = LocalGateway::new();
+    let mut launcher = Launcher(
+        gateway
+            .cli()
+            .arg("ui")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut line = String::new();
+    BufReader::new(launcher.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let url: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let origin = url["url"].as_str().unwrap().trim_end_matches('/');
+    let http = http_client();
+    let defaults: serde_json::Value = http
+        .get(format!("{origin}/settings"))
+        .call()
+        .unwrap()
+        .body_mut()
+        .read_json()
+        .unwrap();
+    assert_eq!(defaults["port"], gateway.address.port());
+    assert_eq!(defaults["address"], gateway.address.to_string());
+    assert_eq!(defaults["expose_lan"], false);
+
+    let result: serde_json::Value = http
+        .post(format!("{origin}/start"))
+        .header("Origin", origin)
+        .send_json(serde_json::json!({
+            "options": {
+                "config_dir": gateway.config_dir(),
+                "port": 0,
+                "log_native_queue": true,
+            },
+            "save_defaults": true,
+        }))
+        .unwrap()
+        .body_mut()
+        .read_json()
+        .unwrap();
+    let overview = result["overview"].as_str().unwrap();
+    assert!(!overview.contains(":0/ui/"));
+    let api = overview.strip_suffix("/ui/").unwrap();
+    assert!(http.get(format!("{api}/openapi.json")).call().is_ok());
+
+    let saved: serde_json::Value = http
+        .get(format!("{origin}/settings"))
+        .call()
+        .unwrap()
+        .body_mut()
+        .read_json()
+        .unwrap();
+    assert_eq!(saved["log_native_queue"], true);
+    assert_eq!(saved["config_dir"], gateway.config_dir().to_str().unwrap());
 }

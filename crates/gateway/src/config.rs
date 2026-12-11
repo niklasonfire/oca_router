@@ -13,7 +13,7 @@ const MAX_REPLY_TIMEOUT_MS: u32 = 5_000;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
-pub(super) struct Config {
+pub struct Config {
     pub scan_targets: Vec<SocketAddrV4>,
     pub coda_legacy_reply_timeout_ms: std::num::NonZeroU32,
     pub coda_linus64_reply_timeout_ms: std::num::NonZeroU32,
@@ -60,7 +60,7 @@ impl Default for Config {
     }
 }
 
-pub(super) struct ConfigFile {
+pub struct ConfigFile {
     path: PathBuf,
     #[cfg(unix)]
     // Keep an exclusive lock on the directory for the life of this daemon.
@@ -103,7 +103,46 @@ impl ConfigFile {
     }
 
     pub fn load(&self) -> io::Result<Config> {
-        match fs::read(&self.path) {
+        Config::read(&self.path)
+    }
+
+    pub fn save(&self, config: &Config) -> io::Result<()> {
+        self.replace(config)
+            .map_err(|error| self.path_error(error))?;
+        // After the rename the new file is live, even if the directory sync fails.
+        #[cfg(unix)]
+        if let Err(error) = self.directory.sync_all() {
+            eprintln!(
+                "ocagwd: warning: published {} but could not sync its directory: {error}",
+                self.path.display()
+            );
+        }
+        Ok(())
+    }
+
+    fn replace(&self, config: &Config) -> io::Result<()> {
+        let mut file = tempfile::Builder::new()
+            .prefix(CONFIG_TEMP_PREFIX)
+            .tempfile_in(self.path.parent().unwrap())?;
+        let yaml = serde_yaml_ng::to_string(config).map_err(io::Error::other)?;
+        file.write_all(yaml.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist(&self.path)?;
+        Ok(())
+    }
+
+    fn path_error(&self, error: io::Error) -> io::Error {
+        path_error(&self.path, error)
+    }
+}
+
+impl Config {
+    pub fn load(directory: &Path) -> io::Result<Self> {
+        Self::read(&directory.join("config.yaml"))
+    }
+
+    fn read(path: &Path) -> io::Result<Self> {
+        match fs::read(path) {
             Ok(content) => serde_yaml_ng::from_slice(&content)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
@@ -135,35 +174,10 @@ impl ConfigFile {
             }
             Ok(config)
         })
-        .map_err(|error| self.path_error(error))
+        .map_err(|error| path_error(path, error))
     }
+}
 
-    pub fn save(&self, config: &Config) -> io::Result<()> {
-        self.replace(config)
-            .map_err(|error| self.path_error(error))?;
-        // After the rename the new file is live, even if the directory sync fails.
-        #[cfg(unix)]
-        if let Err(error) = self.directory.sync_all() {
-            eprintln!(
-                "ocagwd: warning: published {} but could not sync its directory: {error}",
-                self.path.display()
-            );
-        }
-        Ok(())
-    }
-
-    fn replace(&self, config: &Config) -> io::Result<()> {
-        let mut file = tempfile::Builder::new()
-            .prefix(CONFIG_TEMP_PREFIX)
-            .tempfile_in(self.path.parent().unwrap())?;
-        let yaml = serde_yaml_ng::to_string(config).map_err(io::Error::other)?;
-        file.write_all(yaml.as_bytes())?;
-        file.as_file().sync_all()?;
-        file.persist(&self.path)?;
-        Ok(())
-    }
-
-    fn path_error(&self, error: io::Error) -> io::Error {
-        io::Error::new(error.kind(), format!("{}: {error}", self.path.display()))
-    }
+fn path_error(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }

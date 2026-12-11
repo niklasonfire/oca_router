@@ -1,14 +1,22 @@
 use std::{
     env, fs,
     io::{self, Read, Seek, SeekFrom},
-    net::SocketAddr,
+    net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-use gateway::DEFAULT_CONFIG_DIR;
+use gateway::{
+    DEFAULT_CONFIG_DIR,
+    config::Config,
+    startup::{
+        INSTANCE_HEADER, RunningGateway, SERVICE_RUNTIME_DIR, STARTUP_REQUEST_ENV, StartupOptions,
+        StartupRequest, StartupSettings, StartupStore,
+    },
+};
+use serde::Serialize;
 use serde_json::Value;
 use ureq::{Agent, http::StatusCode};
 
@@ -17,8 +25,10 @@ const SERVICE_UNIT: &str = "ocagwd.service";
 
 #[derive(Clone)]
 pub(super) struct LocalGateway {
-    pub(super) address: SocketAddr,
-    config_dir: PathBuf,
+    root: PathBuf,
+    store: StartupStore,
+    requested_address: Option<SocketAddr>,
+    initial: StartupOptions,
     backend: Backend,
 }
 
@@ -28,69 +38,238 @@ enum Backend {
     Development(PathBuf),
 }
 
+#[derive(Serialize)]
+pub(super) struct ReadyGateway {
+    pub(super) address: SocketAddr,
+    settings: StartupSettings,
+}
+
 impl LocalGateway {
     pub(super) fn new(
-        mut address: SocketAddr,
+        address: SocketAddr,
         address_is_default: bool,
         config_dir: Option<PathBuf>,
     ) -> io::Result<Self> {
-        if !address.ip().to_canonical().is_loopback() || address.port() == 0 {
+        if !address.ip().to_canonical().is_loopback() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "local startup requires a loopback Control API address with a fixed port",
+                "local startup requires a loopback Control API address",
             ));
         }
         let executable = env::current_exe()?;
         let installed = cfg!(target_os = "linux")
             && executable == Path::new("/usr/local/bin/ocagw")
             && Path::new("/etc/systemd/system/ocagwd.service").is_file();
-        let (backend, config_dir) = if installed {
-            if config_dir.is_some() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "the installed ocagwd.service manages its own configuration directory",
-                ));
-            }
-            (Backend::SystemService, PathBuf::from(DEFAULT_CONFIG_DIR))
-        } else {
-            let config_dir = config_dir.map_or_else(development_config_dir, Ok)?;
-            let daemon = executable.with_file_name(format!("ocagwd{}", env::consts::EXE_SUFFIX));
+        let (backend, root, runtime_dir) = if installed {
             (
-                Backend::Development(daemon),
-                std::path::absolute(config_dir)?,
+                Backend::SystemService,
+                PathBuf::from(DEFAULT_CONFIG_DIR),
+                PathBuf::from(SERVICE_RUNTIME_DIR),
             )
+        } else {
+            let root = development_config_dir()?;
+            let daemon = executable.with_file_name(format!("ocagwd{}", env::consts::EXE_SUFFIX));
+            (Backend::Development(daemon), root.clone(), root)
         };
-        if address_is_default && let Some(port) = configured_port(&config_dir) {
-            address.set_port(port);
-        }
+        let initial = StartupOptions {
+            config_dir: config_dir.map(std::path::absolute).transpose()?,
+            ..StartupOptions::default()
+        };
+        let store = StartupStore::new(root.clone(), runtime_dir);
         Ok(Self {
-            address,
-            config_dir,
+            root,
+            store,
+            requested_address: (!address_is_default).then_some(address),
+            initial,
             backend,
         })
     }
 
-    pub(super) fn is_ready(&self) -> bool {
-        control_api_ready(self.address)
+    fn defaults(&self) -> io::Result<StartupOptions> {
+        match self.store.defaults() {
+            Err(error) if self.is_service() && error.kind() == io::ErrorKind::PermissionDenied => {
+                Ok(StartupOptions::default())
+            }
+            result => result,
+        }
     }
 
-    pub(super) fn start(&self) -> io::Result<()> {
-        if self.address.port() == 0 {
+    fn options(&self, mut overrides: StartupOptions) -> io::Result<StartupOptions> {
+        overrides.config_dir = overrides.config_dir.map(std::path::absolute).transpose()?;
+        if overrides.port.is_none() {
+            overrides.port = self.requested_address.map(|address| address.port());
+        }
+        Ok(self.initial.clone().overlay(overrides))
+    }
+
+    pub(super) fn settings(&self, overrides: StartupOptions) -> io::Result<StartupSettings> {
+        let options = self.defaults()?.overlay(self.options(overrides)?);
+        self.resolve(&options)
+    }
+
+    fn resolve(&self, options: &StartupOptions) -> io::Result<StartupSettings> {
+        let directory = options.config_dir(&self.root);
+        let config = match Config::load(&directory) {
+            Err(error) if self.is_service() && error.kind() == io::ErrorKind::PermissionDenied => {
+                Config::default()
+            }
+            result => result?,
+        };
+        Ok(options.resolve(&self.root, &config))
+    }
+
+    pub(super) fn save_defaults(&self, overrides: StartupOptions) -> io::Result<StartupSettings> {
+        let _lock = self.lock()?;
+        let defaults = self.defaults()?.overlay(self.options(overrides)?);
+        let settings = self.resolve(&defaults)?;
+        if settings.linus64_scan_subnet.is_some() && !self.supports_linus64_scan_subnet() {
+            return Err(unsupported_linus64());
+        }
+        self.store.save_defaults(&defaults)?;
+        Ok(settings)
+    }
+
+    pub(super) fn supports_linus64_scan_subnet(&self) -> bool {
+        let daemon = match &self.backend {
+            Backend::SystemService => Path::new("/usr/local/bin/ocagwd"),
+            Backend::Development(daemon) => daemon,
+        };
+        Command::new(daemon)
+            .arg("--help")
+            .output()
+            .is_ok_and(|output| {
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("--linus64-scan-subnet")
+            })
+    }
+
+    pub(super) fn running(&self) -> Option<ReadyGateway> {
+        if let Some(running) = self.managed_running() {
+            return Some(ready(running));
+        }
+        let settings = self.settings(StartupOptions::default()).ok()?;
+        let address = self.target_address(&settings);
+        control_api_ready(address, None).then_some(ReadyGateway { address, settings })
+    }
+
+    fn managed_running(&self) -> Option<RunningGateway> {
+        let record = self.store.runtime().ok().flatten()?;
+        let address = SocketAddr::V4(record.address);
+        if self
+            .requested_address
+            .is_some_and(|requested| requested.port() != 0 && address != requested)
+            || !control_api_ready(address, Some(&record.instance))
+        {
+            return None;
+        }
+        Some(record)
+    }
+
+    fn target_address(&self, settings: &StartupSettings) -> SocketAddr {
+        let ip = self
+            .requested_address
+            .map_or(Ipv4Addr::LOCALHOST.into(), |address| address.ip());
+        SocketAddr::new(ip, settings.port)
+    }
+
+    pub(super) fn start(&self, overrides: StartupOptions, save: bool) -> io::Result<ReadyGateway> {
+        let options = self.options(overrides)?;
+        let _lock = if self.is_service() && options == StartupOptions::default() && !save {
+            None
+        } else {
+            Some(self.lock()?)
+        };
+        let defaults = self.defaults()?.overlay(options.clone());
+        let settings = self.resolve(&defaults)?;
+        if let Some(running) = self.running() {
+            if running.settings != settings && options != StartupOptions::default() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "the Gateway is already running. Stop it before changing startup options",
+                ));
+            }
+            if save {
+                self.store.save_defaults(&defaults)?;
+            }
+            return Ok(running);
+        }
+        if settings.linus64_scan_subnet.is_some() && !self.supports_linus64_scan_subnet() {
+            return Err(unsupported_linus64());
+        }
+        if self.target_address(&settings).ip() != Ipv4Addr::LOCALHOST {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "pass --address with a fixed port to start the local Gateway",
+                "the local Gateway listens on 127.0.0.1",
             ));
         }
-        if self.is_ready() {
-            return Ok(());
+        let request = (!self.is_service() || options != StartupOptions::default())
+            .then(|| StartupRequest::new(options.clone()))
+            .transpose()?;
+        let result = match &self.backend {
+            Backend::SystemService => {
+                if let Some(request) = &request {
+                    self.store.set_request(request)?;
+                }
+                let result = self.start_service(request.as_ref(), settings);
+                if request.is_some() {
+                    self.store.clear_request()?;
+                }
+                result
+            }
+            Backend::Development(daemon) => {
+                self.start_development(daemon, request.as_ref().unwrap(), settings)
+            }
+        };
+        let running = result?;
+        if save {
+            self.store.save_defaults(&defaults).map_err(|error| {
+                io::Error::other(format!(
+                    "the Gateway is running, but saving startup defaults failed: {error}"
+                ))
+            })?;
         }
-        match &self.backend {
-            Backend::SystemService => self.start_service(),
-            Backend::Development(daemon) => self.start_development(daemon),
-        }
+        Ok(running)
     }
 
-    fn start_service(&self) -> io::Result<()> {
+    fn is_service(&self) -> bool {
+        matches!(self.backend, Backend::SystemService)
+    }
+
+    fn lock(&self) -> io::Result<fs::File> {
+        fs::create_dir_all(&self.root)?;
+        let path = self.root.join(".ocagw-start.lock");
+        let lock = match fs::File::open(&path) {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let fresh = tempfile::NamedTempFile::new_in(&self.root)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    // The state directory controls access. Set the mode before
+                    // publication so the service account can share a root-created lock.
+                    fresh
+                        .as_file()
+                        .set_permissions(fs::Permissions::from_mode(0o644))?;
+                }
+                match fresh.persist_noclobber(&path) {
+                    Ok(lock) => lock,
+                    Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                        fs::File::open(&path)?
+                    }
+                    Err(error) => return Err(error.error),
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        lock.lock()?;
+        Ok(lock)
+    }
+
+    fn start_service(
+        &self,
+        request: Option<&StartupRequest>,
+        settings: StartupSettings,
+    ) -> io::Result<ReadyGateway> {
         let output = Command::new("systemctl")
             .args(["--no-ask-password", "start", SERVICE_UNIT])
             .stdin(Stdio::null())
@@ -102,32 +281,21 @@ impl LocalGateway {
                 String::from_utf8_lossy(&output.stderr).trim(),
             )));
         }
-        self.wait_until_ready(None).map_err(|error| {
+        self.wait_until_ready(None, request, settings).map_err(|error| {
             io::Error::other(format!(
                 "{error}. Check systemctl status {SERVICE_UNIT} and journalctl -u {SERVICE_UNIT}"
             ))
         })
     }
 
-    fn start_development(&self, daemon: &Path) -> io::Result<()> {
-        if self.address.ip() != std::net::Ipv4Addr::LOCALHOST {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "ocagwd listens on 127.0.0.1 in its default configuration",
-            ));
-        }
-        fs::create_dir_all(&self.config_dir)?;
-        let launch_lock = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.config_dir.join(".ocagw-start.lock"))?;
-        launch_lock.lock()?;
-        if self.is_ready() {
-            return Ok(());
-        }
-
-        let log = self.config_dir.join("ocagwd.log");
+    fn start_development(
+        &self,
+        daemon: &Path,
+        request: &StartupRequest,
+        settings: StartupSettings,
+    ) -> io::Result<ReadyGateway> {
+        fs::create_dir_all(&settings.config_dir)?;
+        let log = settings.config_dir.join("ocagwd.log");
         let mut options = fs::OpenOptions::new();
         options.read(true).append(true).create(true);
         #[cfg(unix)]
@@ -140,19 +308,23 @@ impl LocalGateway {
         let mut command = Command::new(daemon);
         command
             .arg("--config-dir")
-            .arg(&self.config_dir)
-            .arg("--port")
-            .arg(self.address.port().to_string())
+            .arg(&self.root)
+            .arg("--managed-startup")
+            .env_remove("RUNTIME_DIRECTORY")
+            .env(STARTUP_REQUEST_ENV, serde_json::to_string(request)?)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(output.try_clone()?);
+        if let Some(subnet) = &settings.linus64_scan_subnet {
+            command.arg("--linus64-scan-subnet").arg(subnet);
+        }
         detach(&mut command);
         let mut child = command.spawn().map_err(|error| {
             io::Error::other(format!("could not launch {}: {error}", daemon.display()))
         })?;
 
-        match self.wait_until_ready(Some(&mut child)) {
-            Ok(()) => Ok(()),
+        match self.wait_until_ready(Some(&mut child), Some(request), settings) {
+            Ok(ready) => Ok(ready),
             Err(error) => {
                 if child.try_wait()?.is_none() {
                     let _ = child.kill();
@@ -171,11 +343,23 @@ impl LocalGateway {
         }
     }
 
-    fn wait_until_ready(&self, mut child: Option<&mut Child>) -> io::Result<()> {
+    fn wait_until_ready(
+        &self,
+        mut child: Option<&mut Child>,
+        request: Option<&StartupRequest>,
+        settings: StartupSettings,
+    ) -> io::Result<ReadyGateway> {
         let deadline = Instant::now() + READY_TIMEOUT;
+        let address = self.target_address(&settings);
         loop {
-            if self.is_ready() {
-                return Ok(());
+            if let Some(running) = self.store.runtime()?
+                && request.is_none_or(|request| request.instance == running.instance)
+                && control_api_ready(running.address.into(), Some(&running.instance))
+            {
+                return Ok(ready(running));
+            }
+            if request.is_none() && control_api_ready(address, None) {
+                return Ok(ReadyGateway { address, settings });
             }
             if let Some(child) = child.as_deref_mut()
                 && let Some(status) = child.try_wait()?
@@ -187,7 +371,7 @@ impl LocalGateway {
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    format!("Control API at {} did not become ready", self.address),
+                    format!("Control API at {address} did not become ready"),
                 ));
             }
             thread::sleep(Duration::from_millis(100));
@@ -195,7 +379,24 @@ impl LocalGateway {
     }
 }
 
-pub(super) fn control_api_ready(address: SocketAddr) -> bool {
+fn ready(running: RunningGateway) -> ReadyGateway {
+    ReadyGateway {
+        address: SocketAddr::V4(running.address),
+        settings: running.settings,
+    }
+}
+
+fn unsupported_linus64() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this ocagwd build does not support --linus64-scan-subnet. Upgrade ocagwd to use it",
+    )
+}
+
+fn control_api_ready(address: SocketAddr, instance: Option<&str>) -> bool {
+    if address.port() == 0 {
+        return false;
+    }
     let agent: Agent = Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
@@ -206,6 +407,15 @@ pub(super) fn control_api_ready(address: SocketAddr) -> bool {
     let Ok(mut response) = agent.get(format!("http://{address}/openapi.json")).call() else {
         return false;
     };
+    if instance.is_some_and(|id| {
+        response
+            .headers()
+            .get(INSTANCE_HEADER)
+            .and_then(|value| value.to_str().ok())
+            != Some(id)
+    }) {
+        return false;
+    }
     match response.status() {
         StatusCode::OK => response
             .body_mut()
@@ -219,20 +429,6 @@ pub(super) fn control_api_ready(address: SocketAddr) -> bool {
         _ => false,
     }
 }
-
-fn configured_port(config_dir: &Path) -> Option<u16> {
-    #[derive(serde::Deserialize)]
-    struct ControlApiPort {
-        control_api_port: u16,
-    }
-
-    // Let ocagwd report configuration errors when the operator starts it.
-    let content = fs::read(config_dir.join("config.yaml")).ok()?;
-    serde_yaml_ng::from_slice::<ControlApiPort>(&content)
-        .ok()
-        .map(|config| config.control_api_port)
-}
-
 fn development_config_dir() -> io::Result<PathBuf> {
     if cfg!(windows) {
         env::var_os("LOCALAPPDATA")
