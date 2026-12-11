@@ -69,3 +69,7 @@ export function addProxyByMac(request: ControlRequest, mac: string) {
 export function addProxyByEndpoint(request: ControlRequest, setup: EndpointSetup) {
   return postProxy(request, "/proxies", setup);
 }
+
+export async function removeProxyDevice(request: ControlRequest, mac: string): Promise<void> {
+  await requireSuccess(await request(`/proxies/${encodeURIComponent(mac)}`, { method: "DELETE" }));
+}

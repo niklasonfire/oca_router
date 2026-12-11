@@ -30,9 +30,9 @@ test("Native Device reachability and Proxy Device presentation are independent",
   await until(() => {
     const rows = [...document.querySelectorAll("tbody tr")];
     assert.equal(rows.length, 2);
-    assert.deepEqual([...rows[0].cells].map((cell) => cell.textContent),
+    assert.deepEqual([...rows[0].cells].slice(0, 6).map((cell) => cell.textContent),
       ["02:00:00:00:00:01", "linus14", "Offline", "Main left", "Presented", "65000"]);
-    assert.deepEqual([...rows[1].cells].map((cell) => cell.textContent),
+    assert.deepEqual([...rows[1].cells].slice(0, 6).map((cell) => cell.textContent),
       ["02:00:00:00:00:02", "linus14", "Reachable", "Main right", "Not presentedPort is in use", "65001"]);
   });
 });

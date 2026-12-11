@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { ControlApiError, type ControlRequest, type ProxyDevice, listProxyDevices, sameOrigin } from "./control-api";
+import { ControlApiError, type ControlRequest, type ProxyDevice, listProxyDevices, removeProxyDevice, sameOrigin } from "./control-api";
 
 import { EndpointSetupForm } from "./EndpointSetupForm";
 import { ScanPanel } from "./ScanPanel";
@@ -8,6 +8,16 @@ type Overview =
   | { kind: "loading" }
   | { kind: "failed"; message: string; needsToken: boolean }
   | { kind: "ready"; devices: ProxyDevice[] };
+
+type Removal =
+  | { kind: "idle" }
+  | { kind: "confirm" | "pending"; device: ProxyDevice }
+  | { kind: "success"; device: ProxyDevice }
+  | { kind: "failure"; device: ProxyDevice; reason: string };
+
+function identify(device: ProxyDevice) {
+  return `${device.name} (${device.mac})`;
+}
 
 export function App({ request }: { request?: ControlRequest }) {
   const [token, setToken] = useState("");
@@ -18,6 +28,7 @@ export function App({ request }: { request?: ControlRequest }) {
   }), [request, token]);
   const [overview, setOverview] = useState<Overview>({ kind: "loading" });
   const [revision, setRevision] = useState(0);
+  const [removal, setRemoval] = useState<Removal>({ kind: "idle" });
 
   const refresh = () => setRevision((n) => n + 1);
 
@@ -41,6 +52,19 @@ export function App({ request }: { request?: ControlRequest }) {
     return () => controller.abort();
   }, [controlRequest, request, revision]);
 
+  async function remove(device: ProxyDevice) {
+    setRemoval({ kind: "pending", device });
+    try {
+      await removeProxyDevice(controlRequest, device.mac);
+      setRemoval({ kind: "success", device });
+      refresh();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      setRemoval({ kind: "failure", device, reason });
+    }
+  }
+
+
   return (
     <>
       <header class="masthead">
@@ -56,6 +80,10 @@ export function App({ request }: { request?: ControlRequest }) {
             Refresh
           </button>
         </div>
+        {removal.kind === "success" && <p class="notice" role="status">Removed {identify(removal.device)}.</p>}
+        {removal.kind === "failure" && (
+          <p class="notice" role="alert">Could not remove {identify(removal.device)}. {removal.reason}</p>
+        )}
         {overview.kind === "loading" && <p class="notice" role="status">Loading configured devices…</p>}
         {overview.kind === "failed" && (
           <section class="notice" role="alert">
@@ -83,7 +111,15 @@ export function App({ request }: { request?: ControlRequest }) {
             <p>Add a Native Device to the Gateway to see it and its Proxy Device here.</p>
           </section>
         )}
-        {overview.kind === "ready" && overview.devices.length > 0 && <DeviceTable devices={overview.devices} />}
+        {overview.kind === "ready" && overview.devices.length > 0 && (
+          <DeviceTable
+            devices={overview.devices}
+            removal={removal}
+            onChoose={(device) => setRemoval({ kind: "confirm", device })}
+            onCancel={() => setRemoval({ kind: "idle" })}
+            onRemove={remove}
+          />
+        )}
         <ScanPanel
           request={controlRequest}
           devices={overview.kind === "ready" ? overview.devices : undefined}
@@ -95,16 +131,28 @@ export function App({ request }: { request?: ControlRequest }) {
   );
 }
 
-function DeviceTable({ devices }: { devices: ProxyDevice[] }) {
+function DeviceTable({
+  devices,
+  removal,
+  onChoose,
+  onCancel,
+  onRemove,
+}: {
+  devices: ProxyDevice[];
+  removal: Removal;
+  onChoose: (device: ProxyDevice) => void;
+  onCancel: () => void;
+  onRemove: (device: ProxyDevice) => void;
+}) {
   return (
     <div class="table-wrap" role="region" aria-label="Configured devices" tabIndex={0}>
       <table>
         <colgroup span={3} />
-        <colgroup span={3} />
+        <colgroup span={4} />
         <thead>
           <tr class="column-groups">
             <th scope="colgroup" colSpan={3}>Native Device</th>
-            <th scope="colgroup" colSpan={3}>Proxy Device</th>
+            <th scope="colgroup" colSpan={4}>Proxy Device</th>
           </tr>
           <tr>
             <th scope="col">MAC address</th>
@@ -113,6 +161,7 @@ function DeviceTable({ devices }: { devices: ProxyDevice[] }) {
             <th scope="col">Name</th>
             <th scope="col">Presentation</th>
             <th scope="col">OCP.1 port</th>
+            <th scope="col">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -136,6 +185,27 @@ function DeviceTable({ devices }: { devices: ProxyDevice[] }) {
                 {device.error && <small class="device-note">{device.error}</small>}
               </td>
               <td class="numeric">{device.port}</td>
+              <td>
+                {removal.kind === "confirm" && removal.device.mac === device.mac ? (
+                  <div class="remove-confirmation">
+                    <p>Remove {identify(device)}?</p>
+                    <div class="remove-actions">
+                      <button type="button" onClick={onCancel}>Cancel</button>
+                      <button type="button" class="danger" onClick={() => onRemove(device)}>Confirm removal</button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    class="danger"
+                    aria-label={`Remove ${identify(device)}`}
+                    disabled={removal.kind === "pending"}
+                    onClick={() => onChoose(device)}
+                  >
+                    {removal.kind === "pending" && removal.device.mac === device.mac ? "Removing…" : "Remove"}
+                  </button>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>
