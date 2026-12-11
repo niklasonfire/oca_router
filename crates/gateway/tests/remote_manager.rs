@@ -151,10 +151,8 @@ esac
             .unwrap()
     };
     assert_eq!(status("Bearer wrong").status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(
-        status(&auth).body_mut().read_json::<Value>().unwrap(),
-        json!({"status": "stopped"})
-    );
+    let authenticated: Value = status(&auth).body_mut().read_json().unwrap();
+    assert_eq!(authenticated["status"], "stopped");
     let transition = |operation, confirmed| {
         http.post(format!("{base}/{operation}"))
             .header("Authorization", &auth)
@@ -181,6 +179,7 @@ esac
     fs::write(fail_status, "").unwrap();
     let report: Value = status(&auth).body_mut().read_json().unwrap();
     assert_eq!(report["status"], "unavailable");
+    assert_eq!(report["identity"], authenticated["identity"]);
     assert!(
         report["error"]
             .as_str()

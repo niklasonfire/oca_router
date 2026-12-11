@@ -6,7 +6,8 @@
   "scripts": {
     "build": "npm run typecheck && vite build --base ./ && node copy-notices.mjs",
     "tauri": "tauri",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-isolation=none tests/*.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0"

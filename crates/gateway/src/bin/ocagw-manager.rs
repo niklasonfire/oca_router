@@ -1,3 +1,6 @@
+#[path = "ocagw-manager/discovery.rs"]
+mod discovery;
+
 use std::{
     io,
     net::SocketAddrV4,
@@ -15,6 +18,7 @@ use axum::{
     routing::get,
 };
 use clap::Parser;
+use discovery::{Advertisement, GatewayIdentity};
 use gateway::{
     ControlApiError, DEFAULT_CONFIG_DIR,
     token::{bearer_token_matches, load_or_create_control_api_token},
@@ -32,6 +36,12 @@ struct Args {
         conflicts_with = "init_token"
     )]
     listen: Option<SocketAddrV4>,
+    /// Advertise this management service to FOH operators on the local network
+    #[arg(long, env = "OCAGW_MANAGER_ADVERTISE", requires = "listen")]
+    advertise: bool,
+    /// Gateway server name shown to FOH operators
+    #[arg(long, env = "OCAGW_MANAGER_NAME", requires = "listen")]
+    server_name: Option<String>,
     /// Protected management state directory
     #[arg(long, default_value = DEFAULT_CONFIG_DIR)]
     config_dir: PathBuf,
@@ -44,6 +54,7 @@ struct Args {
 
 #[derive(Clone)]
 struct Management {
+    identity: GatewayIdentity,
     token: Arc<str>,
     lifecycle_cli: PathBuf,
     transitions: Arc<Mutex<()>>,
@@ -131,7 +142,31 @@ async fn main() -> io::Result<()> {
         return Ok(());
     };
 
+    if args.advertise && address.ip().is_loopback() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Gateway discovery requires a management listener on the local network",
+        ));
+    }
+    let identity = GatewayIdentity::load(&args.config_dir, args.server_name.as_deref())?;
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    let bound_address = match listener.local_addr()? {
+        std::net::SocketAddr::V4(address) => address,
+        std::net::SocketAddr::V6(_) => unreachable!("a bound IPv4 listener remains IPv4"),
+    };
+    let _advertisement = if args.advertise {
+        match Advertisement::start(bound_address, &identity) {
+            Ok(advertisement) => Some(advertisement),
+            Err(error) => {
+                eprintln!("ocagw-manager: could not advertise Gateway discovery: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let management = Management {
+        identity,
         token: token.into(),
         lifecycle_cli: args.lifecycle_cli,
         transitions: Arc::new(Mutex::new(())),
@@ -140,14 +175,38 @@ async fn main() -> io::Result<()> {
         .route("/management/{operation}", get(read).post(transition))
         .with_state(management.clone())
         .layer(middleware::from_fn_with_state(management, authenticate));
-    let listener = tokio::net::TcpListener::bind(address).await?;
     if !address.ip().is_loopback() {
         eprintln!(
             "ocagw-manager: enable on trusted networks only. The Gateway token travels in cleartext HTTP."
         );
     }
-    println!("Gateway management listening on {}", listener.local_addr()?);
-    axum::serve(listener, app).await
+    let shutdown = shutdown_signal()?;
+    println!("Gateway management listening on {bound_address}");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await
+}
+
+fn shutdown_signal() -> io::Result<impl Future<Output = ()>> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        let mut terminate = signal(SignalKind::terminate())?;
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        Ok(async move {
+            tokio::select! {
+                _ = terminate.recv() => {}
+                _ = interrupt.recv() => {}
+            }
+        })
+    }
+    #[cfg(not(unix))]
+    Ok(async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            eprintln!("Could not listen for Ctrl-C: {error}");
+        }
+    })
 }
 
 async fn authenticate(
@@ -217,6 +276,7 @@ async fn run(
     operation: &'static str,
     form: Option<StartupForm>,
 ) -> Response {
+    let identity = management.identity.clone();
     let result = tokio::task::spawn_blocking(move || {
         let _transition = management.transitions.lock().unwrap();
         let mut command = Command::new(&management.lifecycle_cli);
@@ -233,15 +293,26 @@ async fn run(
             let error = String::from_utf8_lossy(&output.stderr);
             return Err(format!("ocagw daemon {operation} failed: {}", error.trim()));
         }
-        serde_json::from_slice::<Value>(&output.stdout).map_err(|error| {
+        let mut response = serde_json::from_slice::<Value>(&output.stdout).map_err(|error| {
             format!("The local Gateway lifecycle command returned invalid JSON: {error}")
-        })
+        })?;
+        if operation == "status" {
+            let object = response
+                .as_object_mut()
+                .ok_or("The local Gateway status did not return an object.")?;
+            object.insert(
+                "identity".to_owned(),
+                serde_json::json!(management.identity),
+            );
+        }
+        Ok(response)
     })
     .await;
     match result {
         Ok(Ok(response)) => Json(response).into_response(),
         Ok(Err(error)) if operation == "status" => {
-            Json(serde_json::json!({"status": "unavailable", "error": error})).into_response()
+            Json(serde_json::json!({"status": "unavailable", "error": error, "identity": identity}))
+                .into_response()
         }
         Ok(Err(message)) => fail(StatusCode::SERVICE_UNAVAILABLE, message),
         Err(error) => fail(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),

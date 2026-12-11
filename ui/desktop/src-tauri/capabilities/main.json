@@ -7,6 +7,7 @@
   "permissions": [
     "allow-connect-gateway",
     "allow-connect-management",
+    "allow-discover-gateway-servers",
     "allow-disconnect-gateway",
     "allow-gateway-selection",
     "allow-gateway-control",
