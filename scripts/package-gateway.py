@@ -86,6 +86,7 @@ def stage_release(target, binaries, destination):
         copy_required(ROOT / "LICENSE", stage / "LICENSE")
 
         notices = stage / "third-party"
+        copy_required(ROOT / "ui/dist/LICENSE-PREACT.txt", notices / "preact/LICENSE")
         stack_roots = set()
         rows = []
         for package in packages:
@@ -120,7 +121,10 @@ def stage_release(target, binaries, destination):
             "dependencies. The license expressions describe each dependency's own terms, "
             "including any additional obligations joined by `AND`.\n\n"
             + "\n".join(rows)
-            + "\n\n## Toolchain and system libraries\n\n"
+            + "\n\n## WebUI runtime\n\n"
+            "- [Preact](https://github.com/preactjs/preact) — MIT. "
+            "[Bundled license](third-party/preact/LICENSE).\n"
+            "\n## Toolchain and system libraries\n\n"
             "- [Rust standard-library copyright and licenses](third-party/rust/COPYRIGHT-library.html).\n"
             "- The executables use the system-provided, dynamically linked glibc. "
             "A compatible modified library can be used to debug its modifications. "

@@ -119,6 +119,98 @@ async fn wait_for_daemon_log(
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn headless_ui_prints_address_and_leaves_daemon_running() {
+    let gateway = Gateway::start(&[]).await;
+    let mut command = gateway.ocagw_command(&["ui"]);
+    command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+    let output = ocagw_output(command).await;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        json_output(&output)["url"],
+        format!("http://{}/ui/", gateway.connect_address())
+    );
+    assert_eq!(
+        json_output(&gateway.ocagw(&["device", "list"]).await),
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn ui_rejects_nonloopback_addresses() {
+    let output = ocagw_output(ocagw_command(&["--address", "192.0.2.1:8080", "ui"])).await;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("Run ocagw ui there with a loopback address.")
+    );
+}
+
+#[tokio::test]
+async fn local_ui_serves_bundled_assets_and_preserves_api_authentication() {
+    let gateway =
+        Gateway::start_with_args(tempfile::tempdir().unwrap(), &[], &["--expose-lan"]).await;
+    let address = gateway.connect_address();
+    tokio::task::spawn_blocking(move || {
+        let http = ureq::Agent::config_builder()
+            .proxy(None)
+            .timeout_global(Some(PROCESS_TIMEOUT))
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        let base = format!("http://{address}");
+        let mut page = http.get(format!("{base}/ui/")).call().unwrap();
+        if option_env!("OCAGW_UI_BUNDLED").is_some() {
+            assert_eq!(page.status(), 200);
+            assert_eq!(page.headers()["content-type"], "text/html; charset=utf-8");
+            let html = page.body_mut().read_to_string().unwrap();
+            let script = html
+                .split_once("src=\"./")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap();
+            let style = html
+                .split_once("href=\"./")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap();
+            for (resource, expected_type) in [
+                (script, "text/javascript; charset=utf-8"),
+                (style, "text/css; charset=utf-8"),
+                ("LICENSE-PREACT.txt", "text/plain; charset=utf-8"),
+            ] {
+                let mut asset = http.get(format!("{base}/ui/{resource}")).call().unwrap();
+                assert_eq!(asset.status(), 200);
+                assert_eq!(asset.headers()["content-type"], expected_type);
+                assert!(!asset.body_mut().read_to_vec().unwrap().is_empty());
+            }
+        } else {
+            assert_eq!(page.status(), 503);
+        }
+        let foreign = http
+            .get(format!("{base}/ui/"))
+            .header("Host", "gateway.example")
+            .call()
+            .unwrap();
+        assert_eq!(foreign.status(), 421);
+        assert_eq!(
+            http.get(format!("{base}/proxies")).call().unwrap().status(),
+            401
+        );
+    })
+    .await
+    .unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn systemd_exec_start_serves_a_scan() {
     let unit_path = concat!(
         env!("CARGO_MANIFEST_DIR"),

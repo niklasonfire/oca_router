@@ -9,3 +9,6 @@
 *.[pP][dD][fF]
 *.[xX][mM][iI]
 *.[eE][aA][pP]
+
+/ui/node_modules/
+/ui/dist/

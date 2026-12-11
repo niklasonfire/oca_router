@@ -43,6 +43,11 @@ Open another terminal and scan for devices on the local network.
 ```
 
 For endpoint-based devices, select the adapter and provide an address.
+Run `ocagw ui` on the Gateway host to open the local device overview. In a
+headless session it prints the address. Release binaries contain the WebUI.
+For a source build, run `npm ci --prefix ui` and `npm run build --prefix ui`
+with Node.js 24 before building the Rust workspace.
+
 The [operator guide](docs/user-guide.md) walks through setup for each adapter,
 Raspberry Pi installation, and access from an AES70 controller.
 

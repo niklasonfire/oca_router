@@ -1,3 +1,6 @@
+#[path = "ocagw/web_ui.rs"]
+mod web_ui;
+
 use std::{
     error::Error,
     io::{self, IsTerminal, Write},
@@ -46,6 +49,8 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open the local Gateway WebUI
+    Ui,
     /// Manage the Control API bearer token
     #[command(subcommand)]
     Token(TokenOperation),
@@ -170,7 +175,7 @@ fn main() -> ExitCode {
 fn run(args: Args, token_from_env: bool) -> Result<(), CliError> {
     if token_from_env
         && !args.address.ip().to_canonical().is_loopback()
-        && !matches!(args.command, Command::Token(_))
+        && !matches!(args.command, Command::Token(_) | Command::Ui)
     {
         eprintln!(
             "ocagw: warning: sending the OCAGW_TOKEN bearer token to {} over cleartext HTTP",
@@ -191,6 +196,31 @@ fn run(args: Args, token_from_env: bool) -> Result<(), CliError> {
         return Ok(());
     }
 
+    if let Command::Ui = args.command {
+        if !matches!(
+            args.address.ip(),
+            std::net::IpAddr::V4(Ipv4Addr::LOCALHOST)
+                | std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+        ) {
+            return Err(CliError {
+                code: 2,
+                message: "the WebUI runs on the Gateway host. Run ocagw ui there with a loopback address."
+                    .into(),
+            });
+        }
+        let url = format!("http://{}/ui/", args.address);
+        if json {
+            write_json(&mut out, &serde_json::json!({ "url": url }))?;
+        } else {
+            writeln!(out, "{url}")?;
+        }
+        out.flush()?;
+        if let Err(error) = web_ui::open(&url) {
+            eprintln!("ocagw: could not open browser: {error}");
+        }
+        return Ok(());
+    }
+
     // A tree can wait for a Native timeout and address Scan on each mapped property.
     let response_timeout = if matches!(args.command, Command::Device(DeviceOperation::Show { .. }))
     {
@@ -207,7 +237,7 @@ fn run(args: Args, token_from_env: bool) -> Result<(), CliError> {
     let base = format!("http://{}", args.address);
     let token = args.token.as_deref();
     let response = match &args.command {
-        Command::Token(_) => unreachable!("token is a local command"),
+        Command::Token(_) | Command::Ui => unreachable!("local command"),
         Command::Scan => authorized(client.post(format!("{base}/scan")), token).send_empty()?,
         Command::Device(DeviceOperation::Add {
             mac: Some(mac),
@@ -295,7 +325,7 @@ fn run(args: Args, token_from_env: bool) -> Result<(), CliError> {
     let mut body = response_body(response)?;
 
     match args.command {
-        Command::Token(_) => unreachable!("token is a local command"),
+        Command::Token(_) | Command::Ui => unreachable!("local command"),
         Command::Scan => {
             let devices: Vec<NativeDevice> = body.read_json()?;
             if json {
