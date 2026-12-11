@@ -4,7 +4,7 @@ use gateway_core::{ObjectAddress, PropertyValue};
 use serde_json::Value;
 
 use crate::{
-    invalid_reply,
+    invalid_reply, matches_reply,
     profile::{MAX_GAIN_DB, MIN_GAIN_DB, OUTPUTS},
 };
 
@@ -31,8 +31,7 @@ impl ChannelProperty {
     }
 
     pub fn matches(&self, command: &str, reply: &Value) -> bool {
-        reply["command"].as_str() == Some(command)
-            && reply["channel"].as_u64() == Some(u64::from(self.channel))
+        matches_reply(reply, command, Some(self.channel))
     }
 }
 
