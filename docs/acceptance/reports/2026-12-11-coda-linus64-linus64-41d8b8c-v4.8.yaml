@@ -1,0 +1,119 @@
+schema_version: 1
+date: '2026-12-11'
+tester: Codex (remote)
+adapter: coda-linus64
+native_device:
+  model: LINUS6.4
+  device_profile: LINUS6.4
+  firmware: 'V4.8'
+  hardware_revision: 'V1.1'
+  setup: endpoint
+  settings:
+    amplifier_on: true
+    active_source: source_pri
+gateway:
+  commit: 41d8b8cb2579a4f64f3a69222d089f1aabc97661
+  artifact: null
+  host: Lenovo 82TK, Ubuntu 26.04.1 LTS x86_64
+  settings:
+    proxy_advertise_mdns: false
+    control_api_expose_lan: false
+controller:
+  name: null
+  version: null
+coverage_notes: >-
+  Overall result is fail on the required Pilot Source read. This read-only
+  follow-up reused the existing Proxy Device after updating the amplifier.
+  The Gateway build used the listed base commit plus local fixes from PRs
+  #23 and #24. The Control API still showed SW V1.6 in the registration, and
+  both the live Identity property and direct get_device_info reported V4.8.
+  Evidence comes from the Control API and direct CODA UDP. A complete run
+  with an AES70 Controller is pending. The separate V1.6 report preserves
+  the results from before the update.
+checks:
+  - id: setup
+    scope: required
+    result: not_run
+    observed: The existing Proxy Device was reused. Fresh Scan and Endpoint setup were deferred.
+    evidence: []
+  - id: controller-connect
+    scope: required
+    result: not_run
+    observed: The follow-up used the Control API and native UDP. AES70 Controller connection was deferred.
+    evidence: []
+  - id: property-read
+    scope: required
+    role_path: Pilot Source
+    result: fail
+    expected: The Gateway reports the currently selected supported source.
+    observed: The Control API reported Native sample does not provide pilot-source.
+    evidence:
+      - Direct get_pilot_source returned OK with pilot_source 0, which the Adapter leaves unmapped.
+      - The required Analog and LiNET selections still need to be exercised.
+  - id: property-write
+    scope: required
+    role_path: Pilot Source
+    result: not_run
+    observed: The follow-up covered reads. Confirmed writes, including Analog and LiNET selections, were deferred.
+    evidence: []
+  - id: native-change
+    scope: required
+    result: not_run
+    observed: Device-side change notification and latency remain to be checked with a subscribed Controller.
+    evidence: []
+  - id: offline-recovery
+    scope: required
+    result: not_run
+    observed: Controlled disconnection and recovery were deferred.
+    evidence: []
+  - id: gateway-restart
+    scope: required
+    result: not_run
+    observed: Gateway restart with V4.8 was deferred.
+    evidence: []
+  - id: native-readback-fields
+    scope: additional
+    result: fail
+    expected: All 71 fields mapped by the LINUS6.4 Adapter are present.
+    observed: >-
+      One complete get_readback reply contained 55 of 71 mapped fields.
+      The read-only probe counted 16 present and 16 missing_field across
+      32 entries. The counts include pilot_source 0 as present. Every
+      request received a reply.
+    evidence:
+      - https://github.com/niklasonfire/oca_router/pull/25
+      - Missing GR1DYN1 through GR1DYN4 and GR2DYN1 through GR2DYN4.
+      - Missing S5 through S8, AES3LOCK, AES3FS, AES4LOCK and AES4FS.
+      - SMPS returned 237, SMPS_RAIL returned 89, and all four Zf values were 1000.0.
+  - id: property-read
+    scope: required
+    role_path: Channel 1/Sine Impedance Measurement
+    result: pass
+    expected: The Gateway reports the enable state returned by the Native Device.
+    observed: The Control API reported Disabled.
+    evidence:
+      - Direct get_channel_sine_impedance_measurement_enable for channel 1 returned OK and false.
+  - id: property-read
+    scope: required
+    role_path: Channel 2/Sine Impedance Measurement
+    result: pass
+    expected: The Gateway reports the enable state returned by the Native Device.
+    observed: The Control API reported Disabled.
+    evidence:
+      - Direct get_channel_sine_impedance_measurement_enable for channel 2 returned OK and false.
+  - id: property-read
+    scope: required
+    role_path: Channel 3/Sine Impedance Measurement
+    result: pass
+    expected: The Gateway reports the enable state returned by the Native Device.
+    observed: The Control API reported Disabled.
+    evidence:
+      - Direct get_channel_sine_impedance_measurement_enable for channel 3 returned OK and false.
+  - id: property-read
+    scope: required
+    role_path: Channel 4/Sine Impedance Measurement
+    result: pass
+    expected: The Gateway reports the enable state returned by the Native Device.
+    observed: The Control API reported Disabled.
+    evidence:
+      - Direct get_channel_sine_impedance_measurement_enable for channel 4 returned OK and false.
