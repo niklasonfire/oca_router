@@ -155,7 +155,6 @@ ocagw set "Front Fill" "Channel 2/Gain" -6.05
 ocagw set "Front Fill" "Channel 2/Mute" true
 ocagw set "Front Fill" Standby Standby
 ocagw set "Front Fill" "Fallback Enable" Enabled
-ocagw set "Front Fill" "Pilot Source" "LiNET 1"
 ```
 
 UDP port 6791 is the default. Specify `--endpoint 192.168.1.46:6791` to
@@ -175,6 +174,10 @@ verification and acknowledgement for ordinary writes. The provisional gain
 range is −99.0 to +15.0 dB in 0.1 dB steps. Enable sine impedance measurement
 only when the installation is ready for intentional output excitation.
 [LINUS6.4 command matrix and argument schemas](linus64-command-matrix.md)
+
+Pilot Detector controls have provisional hardware coverage. The
+[Pilot Detector hardware notes](linus64-command-matrix.md#pilot-detector-hardware-verification)
+describe the open source-mapping questions.
 
 ```sh
 ocagw set "Front Fill" "Channel 2/Delay" 0.125
@@ -264,10 +267,9 @@ no audio, measurements, physical bridge changes or sine excitation.
 Physical validation is outstanding on LINUS6.4 firmware 4.20. The hardware
 owner runs it with a real amplifier and Raspberry Pi. With LINUS Control
 closed, verify discovery, identity, all four outputs, gain range and
-resolution, delay and detector limits, and native ACK fields. In particular,
-the manual's `get_channel_mute` request and reply examples show different
-channels. Confirm physical standby, fallback state and timing, pilot
-source availability, telemetry presence and units, and bridge indicators.
+resolution, delay, and native ACK fields. The manual's `get_channel_mute`
+request and reply examples show different channels. Confirm physical standby,
+fallback state and timing, telemetry presence and units, and bridge indicators.
 Check snapshot catalogue paths and padding, which settings recall changes,
 and what a successful recall replies. Verify the static-IP move, the
 retained MAC and OCP.1 port, and reconnection after restart. Check impedance

@@ -1,0 +1,282 @@
+schema_version: 1
+date: '2026-12-11'
+tester: Codex (remote)
+adapter: coda-linus64
+native_device:
+  model: LINUS6.4
+  device_profile: LINUS6.4
+  firmware: V1.6
+  hardware_revision: V1.1
+  setup: scan
+  settings: {}
+gateway:
+  commit: 41d8b8cb2579a4f64f3a69222d089f1aabc97661
+  artifact: null
+  host: Lenovo 82TK, Ubuntu 26.04.1 LTS x86_64
+  settings:
+    linus64_scan_subnet: 192.168.1.0/24
+    coda_linus64_reply_timeout_ms: default
+    proxy_advertise_mdns: false
+    control_api_expose_lan: false
+    legacy_scan_target: 127.0.0.1:9
+controller:
+  name: AES70.js and ocagw
+  version: 2.0.23 and 0.1.0
+coverage_notes: 'Overall result: fail on required V1.6 reads. The host retained its default route on another
+  interface. Scan and Endpoint setup were exercised separately. The live Proxy Device tree inventoried
+  127 mapped properties, with 105 unavailable entries including entries affected by address rediscovery
+  backoff. Only the individually verified reads below are assessed. Initial gain and mute values were
+  identical on all outputs, so this run did not discriminate physical channel routing. No amplifier settings
+  were written.'
+checks:
+- id: setup
+  scope: required
+  result: pass
+  observed: Scan found the physical LINUS6.4 and setup by MAC selected the LINUS6.4 Device Profile.
+  evidence:
+  - With host IPv4 on the direct amplifier link, Scan returned controllable and the Proxy Device became
+    reachable on TCP 65000.
+  - Before configuring an IPv4 address on that link, the route to the amplifier used the default router
+    and two native identity requests timed out. With the direct route, both requests received replies.
+- id: setup-endpoint
+  scope: required
+  result: pass
+  observed: A fresh Gateway also reached the same amplifier via Endpoint setup.
+  evidence:
+  - The Proxy Device reported LINUS6.4, HW V1.1 and SW V1.6. Gain and Mute were readable on all four channels.
+- id: controller-connect
+  scope: required
+  result: pass
+  observed: AES70.js connected over OCP.1 on TCP 65000 and read Gain and Mute on all four channels.
+  evidence:
+  - The Controller returned 0 dB and Unmuted on each channel. DNS-SD was disabled for the isolated Gateway
+    run.
+- id: gateway-restart
+  scope: required
+  result: pass
+  observed: The existing Proxy Device kept its MAC identity, Device Profile and TCP port after Gateway
+    restart.
+  evidence:
+  - device list matched the pre-restart setup, and Channel 1/Gain read back at 0 dB.
+- id: property-read
+  scope: required
+  role_path: Channel 1/Gain
+  result: pass
+  observed: 0 dB
+  evidence:
+  - Control API and AES70.js agreed with an independent native UDP GET for this channel.
+- id: property-write
+  scope: required
+  role_path: Channel 1/Gain
+  result: not_run
+  observed: Silent sources and independent verification of the affected physical output were not established.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Channel 1/Mute
+  result: pass
+  observed: Unmuted
+  evidence:
+  - Control API and AES70.js agreed with an independent native UDP GET for this channel.
+- id: property-write
+  scope: required
+  role_path: Channel 1/Mute
+  result: not_run
+  observed: Silent sources and independent verification of the affected physical output were not established.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Channel 1/Sine Impedance Measurement
+  result: fail
+  observed: Gateway reported LINUS6.4 exchange timed out.
+  evidence:
+  - A direct get_channel_sine_impedance_measurement_enable for this channel received status Error and
+    response unknown command.
+- id: property-write
+  scope: additional
+  role_path: Channel 1/Sine Impedance Measurement
+  result: not_run
+  observed: Requires a fixture for intentional output excitation.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Channel 2/Gain
+  result: pass
+  observed: 0 dB
+  evidence:
+  - Control API and AES70.js agreed with an independent native UDP GET for this channel.
+- id: property-write
+  scope: required
+  role_path: Channel 2/Gain
+  result: not_run
+  observed: Silent sources and independent verification of the affected physical output were not established.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Channel 2/Mute
+  result: pass
+  observed: Unmuted
+  evidence:
+  - Control API and AES70.js agreed with an independent native UDP GET for this channel.
+- id: property-write
+  scope: required
+  role_path: Channel 2/Mute
+  result: not_run
+  observed: Silent sources and independent verification of the affected physical output were not established.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Channel 2/Sine Impedance Measurement
+  result: fail
+  observed: Gateway reported LINUS6.4 exchange timed out.
+  evidence:
+  - A direct get_channel_sine_impedance_measurement_enable for this channel received status Error and
+    response unknown command.
+- id: property-write
+  scope: additional
+  role_path: Channel 2/Sine Impedance Measurement
+  result: not_run
+  observed: Requires a fixture for intentional output excitation.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Channel 3/Gain
+  result: pass
+  observed: 0 dB
+  evidence:
+  - Control API and AES70.js agreed with an independent native UDP GET for this channel.
+- id: property-write
+  scope: required
+  role_path: Channel 3/Gain
+  result: not_run
+  observed: Silent sources and independent verification of the affected physical output were not established.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Channel 3/Mute
+  result: pass
+  observed: Unmuted
+  evidence:
+  - Control API and AES70.js agreed with an independent native UDP GET for this channel.
+- id: property-write
+  scope: required
+  role_path: Channel 3/Mute
+  result: not_run
+  observed: Silent sources and independent verification of the affected physical output were not established.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Channel 3/Sine Impedance Measurement
+  result: fail
+  observed: Gateway reported address rediscovery is backed off after the preceding Sine Impedance Measurement
+    requests.
+  evidence:
+  - A direct get_channel_sine_impedance_measurement_enable for this channel received status Error and
+    response unknown command.
+- id: property-write
+  scope: additional
+  role_path: Channel 3/Sine Impedance Measurement
+  result: not_run
+  observed: Requires a fixture for intentional output excitation.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Channel 4/Gain
+  result: pass
+  observed: 0 dB
+  evidence:
+  - Control API and AES70.js agreed with an independent native UDP GET for this channel.
+- id: property-write
+  scope: required
+  role_path: Channel 4/Gain
+  result: not_run
+  observed: Silent sources and independent verification of the affected physical output were not established.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Channel 4/Mute
+  result: pass
+  observed: Unmuted
+  evidence:
+  - Control API and AES70.js agreed with an independent native UDP GET for this channel.
+- id: property-write
+  scope: required
+  role_path: Channel 4/Mute
+  result: not_run
+  observed: Silent sources and independent verification of the affected physical output were not established.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Channel 4/Sine Impedance Measurement
+  result: fail
+  observed: Gateway reported address rediscovery is backed off after the preceding Sine Impedance Measurement
+    requests.
+  evidence:
+  - A direct get_channel_sine_impedance_measurement_enable for this channel received status Error and
+    response unknown command.
+- id: property-write
+  scope: additional
+  role_path: Channel 4/Sine Impedance Measurement
+  result: not_run
+  observed: Requires a fixture for intentional output excitation.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Standby
+  result: pass
+  observed: Operating
+  evidence:
+  - The Gateway switch position agreed with an independent native UDP GET returning false.
+- id: property-write
+  scope: required
+  role_path: Standby
+  result: not_run
+  observed: Silent sources and independent verification of the physical state were not established.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Fallback Enable
+  result: pass
+  observed: Disabled
+  evidence:
+  - The Gateway switch position agreed with an independent native UDP GET returning false.
+- id: property-write
+  scope: required
+  role_path: Fallback Enable
+  result: not_run
+  observed: Silent sources and independent verification of the physical state were not established.
+  evidence: []
+- id: property-read
+  scope: required
+  role_path: Pilot Source
+  result: fail
+  observed: The Gateway surfaced an unknown command error.
+  evidence:
+  - The independent native get_pilot_source also received status Error and response unknown command.
+- id: property-write
+  scope: required
+  role_path: Pilot Source
+  result: not_run
+  observed: The required Pilot Source read failed and output conditions were not verified.
+  evidence: []
+- id: native-change
+  scope: required
+  result: not_run
+  observed: A local change with an active Controller subscription and measured latency remains to be tested.
+  evidence: []
+- id: offline-recovery
+  scope: required
+  result: not_run
+  observed: Controlled disconnection with a rejected write and live read after reconnection remains to
+    be tested.
+  evidence: []
+- id: static-ipv4-move
+  scope: additional
+  result: not_run
+  observed: An isolated test network, a verified free address and a restoration path are needed.
+  evidence: []
+- id: input-failover
+  scope: additional
+  result: not_run
+  observed: Suitable primary and fallback inputs are needed.
+  evidence: []

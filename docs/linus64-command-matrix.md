@@ -89,6 +89,19 @@ The Control API takes scalar input or a structured `value` in the PUT body. The 
 
 The pinned stack advertises standard ClassIDs `1.1.1.8` for `OcaFrequencyActuator` and `1.1.2.1.12` for `OcaStringSensor`. Stock AES70.js 2.0.23 resolves both during tree discovery. [Stack device YAML reference](https://github.com/niklasonfire/oca_rust_opus/blob/3a4564ec77bf201ad834112c01eab4bd5f99c60f/docs/device-yaml.md)
 
+### Pilot Detector hardware verification
+
+Pilot Detector settings and source selection are outside the required
+LINUS6.4 hardware acceptance scope. CODA documents the pilot commands and
+nominal source IDs in its shared LINUS6.4 and V-Series protocol. The
+manual leaves the meaning of source ID `0` and the valid IDs for each
+hardware variant unspecified. [CODA protocol, `set_pilot_source` and `get_pilot_source`](https://linus-control-docs.pages.dev/third_party_linus64#set_pilot_source)
+
+The LINUS6.4 V4.8 returned `OK` and read back all 30 tested IDs, including
+values outside the documented ranges. These replies verify the stored
+selector value. Physical input routing and pilot detection remain
+unverified. [V4.8 hardware report](acceptance/reports/2026-12-11-coda-linus64-linus64-41d8b8c-v4.8.yaml)
+
 ## Readback sensors
 
 One verified `get_readback` reply supplies the full telemetry sample. A change to a sampled value is published via OCA `PropertyChanged`. Optional or malformed fields are unavailable. A missing field clears its previous sample, and an OCA Get returns `DeviceError` until the field is provided again. The Control API reports the read error. An explicitly reported text value such as `Unknown` remains text. No engineering units are assigned to fields whose units CODA does not define in this manual.
