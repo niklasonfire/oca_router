@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Start Gateway · OCA Router</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 100% system-ui, sans-serif;
+    }
+    body {
+      max-width: 40rem;
+      padding: 2rem 1rem;
+      margin: 0 auto;
+    }
+    button {
+      font: inherit;
+      padding: .5rem .85rem;
+    }
+    #startup-error {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Start Gateway</h1>
+    <p>Start the local Gateway to open its overview.</p>
+    <button id="startup-button" type="button">Start Gateway</button>
+    <p id="startup-status" role="status"></p>
+    <p id="startup-error" role="alert"></p>
+  </main>
+  <script>
+    const button = document.querySelector('#startup-button');
+    const startupStatus = document.querySelector('#startup-status');
+    const error = document.querySelector('#startup-error');
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      startupStatus.textContent = 'Starting the Gateway. Waiting for the Control API…';
+      error.textContent = '';
+      try {
+        const response = await fetch('/start', { method: 'POST' });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        window.location.replace(result.overview);
+      } catch (failure) {
+        startupStatus.textContent = '';
+        error.textContent = `Gateway startup failed. ${failure.message}`;
+        button.disabled = false;
+        button.focus();
+      }
+    });
+  </script>
+</body>
+</html>

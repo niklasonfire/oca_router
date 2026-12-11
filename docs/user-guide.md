@@ -41,6 +41,29 @@ daemon. During shutdown, `ocagwd` withdraws the Proxy Device advertisements
 and disconnects active Controller sessions. The new daemon restores the saved
 Proxy Devices and advertises them again.
 
+## Start a stopped Gateway
+
+Run `ocagw daemon start` on the Gateway host. The command waits for the
+Control API before reporting success. On an installed Pi, this starts
+`ocagwd.service` through systemd and requires permission to start that
+service. If your account needs elevation, use `sudo ocagw daemon start`.
+
+On a host with a browser, `ocagw ui` opens the overview when the Gateway
+is running. When the Gateway is stopped, it opens a loopback startup page.
+Select **Start Gateway** and let the page wait for the Control API. The
+overview then opens in the same tab. On a headless host the CLI prints the
+URL. The terminal serving the startup page is only needed until startup
+finishes. The running Gateway survives closing the browser or signing out
+of the terminal or SSH session.
+
+For development, build both binaries with `cargo build -p gateway --bins`
+and run `target/debug/ocagw daemon start` or `target/debug/ocagw ui`.
+The CLI launches the adjacent `ocagwd` executable using
+`${XDG_STATE_HOME:-$HOME/.local/state}/gateway` on Linux. Use
+`--config-dir DIR` after `daemon start` or `ui` to choose another
+development configuration directory. The daemon writes startup diagnostics
+to `ocagwd.log` in that directory.
+
 ## Scan and manage Proxy Devices
 
 Run `ocagw` from a shell on the Pi. The default Control API listens on

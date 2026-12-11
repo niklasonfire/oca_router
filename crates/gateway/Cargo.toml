@@ -34,7 +34,7 @@ oca-device = { git = "https://github.com/niklasonfire/oca_rust_opus.git", rev = 
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "time"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", default-features = false, features = ["user"] }
+nix = { version = "0.31", default-features = false, features = ["process", "user"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 nix = { version = "0.31", default-features = false, features = ["net", "signal", "term"] }
