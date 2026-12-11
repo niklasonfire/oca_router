@@ -128,4 +128,6 @@ Every channel telemetry leaf is an `OcaFloat32Sensor`. The top-level `Telemetry`
 | `GPI0`, `GPI1` | GPI 0, GPI 1 | Boolean |
 | `RLY` | Relay State | Boolean |
 
+The Gateway publishes finite display ranges for all LINUS6.4 Float32 sensors, including Fallback Time and Pilot Detector Source ID. These ranges are display metadata in the native values. The Adapter forwards the reading unchanged, including finite values outside the displayed range.
+
 The [LINUS6.4 operator guide](user-guide.md#operate-a-coda-linus64) covers simulator limitations and the outstanding physical firmware 4.20 acceptance.
