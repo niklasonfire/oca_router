@@ -13,6 +13,7 @@ name = "ocagwd"
 path = "src/bin/ocagwd.rs"
 
 [dependencies]
+mdns-sd = { version = "0.21", default-features = false }
 allenheath-sq.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 clap = { workspace = true, features = ["env"] }
@@ -26,7 +27,7 @@ serde_json.workspace = true
 serde_yaml_ng = "0.10"
 subtle = "2"
 tempfile = "3"
-tokio = { workspace = true, features = ["macros", "net", "rt", "signal"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "signal", "sync"] }
 ureq = { version = "3.4", default-features = false, features = ["json"] }
 
 [dev-dependencies]
@@ -38,3 +39,7 @@ nix = { version = "0.31", default-features = false, features = ["process", "user
 
 [target.'cfg(unix)'.dev-dependencies]
 nix = { version = "0.31", default-features = false, features = ["net", "signal", "term"] }
+
+[[bin]]
+name = "ocagw-manager"
+path = "src/bin/ocagw-manager.rs"

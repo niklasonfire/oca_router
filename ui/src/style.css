@@ -108,3 +108,41 @@ tbody th { font-weight: 450; }
   padding: 8px 12px;
   font: inherit;
 }
+
+.device-tools { margin-top: 32px; }
+.section-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.device-tools > p { color: var(--muted); }
+
+.scan-results { margin-top: 16px; }
+.scan-results tr > :nth-child(4) { border-left: none; }
+.scan-results input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+.tool-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+
+.endpoint-setup details { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; }
+.endpoint-setup summary { padding: 16px 18px; font-size: 1.1rem; font-weight: 650; cursor: pointer; }
+.endpoint-setup fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.endpoint-setup form { padding: 0 18px 18px; }
+.setup-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px; }
+.setup-fields label { display: flex; flex-direction: column; gap: 6px; }
+.setup-fields input, .setup-fields select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid #536a60;
+  border-radius: 6px;
+  background: #101515;
+  color: inherit;
+  font: inherit;
+}
+.setup-fields small, .setup-note { color: var(--muted); }
+
+button.danger { color: #ffaba2; border-color: #9c625c; }
+button.danger:hover:not(:disabled) { background: #422b29; }
+.remove-confirmation { min-width: 190px; }
+.remove-confirmation p { margin: 0 0 8px; }
+.remove-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.gateway-management {
+  color: inherit;
+  margin-inline-start: auto;
+}

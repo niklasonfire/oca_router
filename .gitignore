@@ -12,3 +12,4 @@
 
 /ui/node_modules/
 /ui/dist/
+/scripts/__pycache__/

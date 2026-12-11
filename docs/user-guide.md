@@ -52,9 +52,9 @@ On a host with a browser, `ocagw ui` opens the overview when the Gateway
 is running. When the Gateway is stopped, it opens a loopback startup page.
 Select **Start Gateway** and let the page wait for the Control API. The
 overview then opens in the same tab. On a headless host the CLI prints the
-URL. The terminal serving the startup page is only needed until startup
-finishes. The running Gateway survives closing the browser or signing out
-of the terminal or SSH session.
+URL. Keep the launcher running while you use the **Gateway lifecycle**
+page. The running Gateway survives closing the browser or signing out of
+the terminal or SSH session.
 
 For development, build both binaries with `cargo build -p gateway --bins`
 and run `target/debug/ocagw daemon start` or `target/debug/ocagw ui`.
@@ -91,6 +91,35 @@ to clear configured targets. `--log-native-queue` and `--log-proxy-startup`
 enable diagnostic logging and accept an explicit `false` to disable a saved
 setting. `--linus64-scan-subnet` requires a daemon build that supplies that
 option.
+
+## Stop or restart the Gateway
+
+```sh
+ocagw daemon status
+ocagw daemon stop
+ocagw daemon restart
+ocagw daemon restart --port 8081 --log-native-queue
+```
+
+These commands run without prompts. Restart uses the last effective
+settings, including one-time overrides. Supply options with the restart
+command to apply changes. The CLI reports a successful restart once the
+Control API is ready and shows its actual address.
+
+From the overview opened by `ocagw ui`, choose **Gateway lifecycle**.
+**Stop Gateway** and **Restart Gateway** ask you to confirm the displayed
+Gateway address. Stopping or restarting interrupts active Controller
+connections. To change options on restart, edit **Startup options** and
+select **Apply options and restart**. The lifecycle page stays available
+while the Gateway is stopped. On a headless host with an already-running
+Gateway, use `ocagw ui --serve` to keep the lifecycle page available.
+
+On a packaged Pi, the commands operate on `ocagwd.service`. In development
+they can also control a directly launched `ocagwd` from the same build.
+If it uses a nondefault directory, pass `--target-config-dir DIR` to the
+daemon command, or `--config-dir DIR` to `ocagw ui`. An older daemon that
+cannot confirm its identity must be stopped using its original terminal or
+process manager.
 
 ## Scan and manage Proxy Devices
 
@@ -206,7 +235,6 @@ ocagw set "Front Fill" "Channel 2/Gain" -6.05
 ocagw set "Front Fill" "Channel 2/Mute" true
 ocagw set "Front Fill" Standby Standby
 ocagw set "Front Fill" "Fallback Enable" Enabled
-ocagw set "Front Fill" "Pilot Source" "LiNET 1"
 ```
 
 UDP port 6791 is the default. Specify `--endpoint 192.168.1.46:6791` to
@@ -226,6 +254,10 @@ verification and acknowledgement for ordinary writes. The provisional gain
 range is −99.0 to +15.0 dB in 0.1 dB steps. Enable sine impedance measurement
 only when the installation is ready for intentional output excitation.
 [LINUS6.4 command matrix and argument schemas](linus64-command-matrix.md)
+
+Pilot Detector controls have provisional hardware coverage. The
+[Pilot Detector hardware notes](linus64-command-matrix.md#pilot-detector-hardware-verification)
+describe the open source-mapping questions.
 
 ```sh
 ocagw set "Front Fill" "Channel 2/Delay" 0.125
@@ -315,10 +347,9 @@ no audio, measurements, physical bridge changes or sine excitation.
 Physical validation is outstanding on LINUS6.4 firmware 4.20. The hardware
 owner runs it with a real amplifier and Raspberry Pi. With LINUS Control
 closed, verify discovery, identity, all four outputs, gain range and
-resolution, delay and detector limits, and native ACK fields. In particular,
-the manual's `get_channel_mute` request and reply examples show different
-channels. Confirm physical standby, fallback state and timing, pilot
-source availability, telemetry presence and units, and bridge indicators.
+resolution, delay, and native ACK fields. The manual's `get_channel_mute`
+request and reply examples show different channels. Confirm physical standby,
+fallback state and timing, telemetry presence and units, and bridge indicators.
 Check snapshot catalogue paths and padding, which settings recall changes,
 and what a successful recall replies. Verify the static-IP move, the
 retained MAC and OCP.1 port, and reconnection after restart. Check impedance

@@ -442,6 +442,7 @@ dependencies = [
  "coda-linus64",
  "gateway-core",
  "getrandom",
+ "mdns-sd",
  "nix",
  "oca-device",
  "percent-encoding",

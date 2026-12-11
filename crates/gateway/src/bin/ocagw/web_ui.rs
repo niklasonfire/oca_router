@@ -1,14 +1,23 @@
 use std::{io, process::Command, thread};
 
-pub fn open(url: &str) -> io::Result<()> {
+pub fn is_graphical() -> bool {
     #[cfg(target_os = "linux")]
-    let opener = if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty())
-        || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty())
     {
-        "xdg-open"
-    } else {
+        std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty())
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        cfg!(any(target_os = "macos", target_os = "windows"))
+    }
+}
+
+pub fn open(url: &str) -> io::Result<()> {
+    if !is_graphical() {
         return Ok(());
-    };
+    }
+    #[cfg(target_os = "linux")]
+    let opener = "xdg-open";
     #[cfg(target_os = "macos")]
     let opener = "open";
     #[cfg(target_os = "windows")]

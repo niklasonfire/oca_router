@@ -893,6 +893,60 @@ async fn static_ip_keeps_the_proxy_identity_and_port_after_restart() {
 }
 
 #[tokio::test]
+async fn channel_errors_without_a_channel_leave_supported_reads_available() {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let gateway = Gateway::start_in(live_read_config(), &[]).await;
+    setup(&gateway, &socket).await;
+
+    for (role, command) in [
+        (
+            "Channel 1/Sine Impedance Measurement",
+            "get_channel_sine_impedance_measurement_enable",
+        ),
+        (
+            "Channel 1/Impedance Points",
+            "get_channel_impedance_points_list",
+        ),
+        ("Channel 1/Gain", "get_channel_gain"),
+    ] {
+        let amplifier = async {
+            let (_, sender) = expect_wire(&socket, json!({"command":command,"channel":1})).await;
+            let wrong_channel = json!({
+                "command": command, "channel": 2, "status": "Error", "response": "wrong channel",
+            });
+            let unsupported = json!({
+                "command": command, "status": "Error", "response": "unknown command",
+            });
+            for reply in [wrong_channel, unsupported] {
+                socket
+                    .send_to(reply.to_string().as_bytes(), sender)
+                    .await
+                    .unwrap();
+            }
+        };
+        let args = ["get", MAC, role];
+        let (output, ()) = tokio::join!(gateway.ocagw(&args), amplifier);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{error}");
+        assert!(error.contains("unknown command"), "{error}");
+    }
+
+    let amplifier = async {
+        let (_, sender) =
+            expect_wire(&socket, json!({"command":"get_channel_mute","channel":1})).await;
+        socket
+            .send_to(
+                br#"{"command":"get_channel_mute","channel":1,"status":"OK","mute":true}"#,
+                sender,
+            )
+            .await
+            .unwrap();
+    };
+    let (output, ()) = tokio::join!(gateway.ocagw(&["get", MAC, "Channel 1/Mute"]), amplifier);
+    assert_eq!(json_output(&output)["value"], true);
+}
+
+#[tokio::test]
 async fn switch_ack_errors_reach_cli_and_ocp1_without_a_false_success() {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let gateway = Gateway::start_in(live_read_config(), &[]).await;
