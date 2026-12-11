@@ -199,7 +199,7 @@ async fn restart(State(state): State<ManagementPage>, Json(form): Json<RestartFo
         gateway.restart(
             form.options,
             form.save_defaults,
-            Some(&form.expected_instance),
+            super::lifecycle::RestartTarget::Instance(&form.expected_instance),
         )
     })
     .await;

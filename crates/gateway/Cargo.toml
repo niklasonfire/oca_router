@@ -38,3 +38,7 @@ nix = { version = "0.31", default-features = false, features = ["process", "user
 
 [target.'cfg(unix)'.dev-dependencies]
 nix = { version = "0.31", default-features = false, features = ["net", "signal", "term"] }
+
+[[bin]]
+name = "ocagw-manager"
+path = "src/bin/ocagw-manager.rs"

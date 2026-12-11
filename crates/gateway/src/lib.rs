@@ -143,3 +143,5 @@ pub struct AddProxyByEndpoint {
 pub struct SetProxyValue {
     pub value: gateway_core::PropertySetting,
 }
+
+pub mod token;

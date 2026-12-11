@@ -60,6 +60,12 @@ pub(super) enum DaemonStatus {
     Stopped,
 }
 
+pub(super) enum RestartTarget<'a> {
+    Any,
+    Instance(&'a str),
+    Stopped,
+}
+
 impl LocalGateway {
     pub(super) fn new(
         address: SocketAddr,
@@ -245,13 +251,24 @@ impl LocalGateway {
     pub(super) fn start(&self, overrides: StartupOptions, save: bool) -> io::Result<ReadyGateway> {
         let options = self.options(overrides)?;
         let _lock = self.operation_lock()?;
-        self.start_with(options, save)
+        self.start_with(options, save, false)
     }
 
-    fn start_with(&self, options: StartupOptions, save: bool) -> io::Result<ReadyGateway> {
+    fn start_with(
+        &self,
+        options: StartupOptions,
+        save: bool,
+        expect_stopped: bool,
+    ) -> io::Result<ReadyGateway> {
         let defaults = self.defaults()?.overlay(options.clone());
         let settings = self.resolve(&defaults)?;
         if let DaemonStatus::Running { gateway: running } = self.status()? {
+            if expect_stopped {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "the Gateway started before confirmation. Review the current target",
+                ));
+            }
             if running.settings != settings && options != StartupOptions::default() {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
@@ -358,7 +375,7 @@ impl LocalGateway {
         &self,
         overrides: StartupOptions,
         save: bool,
-        expected: Option<&str>,
+        target: RestartTarget<'_>,
     ) -> io::Result<ReadyGateway> {
         let _lock = self.operation_lock()?;
         let running = self.running();
@@ -385,15 +402,20 @@ impl LocalGateway {
             } else {
                 options
             };
-        self.stop_current(expected)?;
-        self.start_with(options, save).map_err(|error| {
-            let state = match self.status() {
-                Ok(DaemonStatus::Running { .. }) => "running",
-                Ok(DaemonStatus::Stopped) => "stopped",
-                Err(_) => "unavailable",
-            };
-            io::Error::other(format!("Gateway is {state}. Restart failed: {error}"))
-        })
+        match target {
+            RestartTarget::Any => self.stop_current(None)?,
+            RestartTarget::Instance(expected) => self.stop_current(Some(expected))?,
+            RestartTarget::Stopped => {}
+        }
+        self.start_with(options, save, matches!(target, RestartTarget::Stopped))
+            .map_err(|error| {
+                let state = match self.status() {
+                    Ok(DaemonStatus::Running { .. }) => "running",
+                    Ok(DaemonStatus::Stopped) => "stopped",
+                    Err(_) => "unavailable",
+                };
+                io::Error::other(format!("Gateway is {state}. Restart failed: {error}"))
+            })
     }
 
     fn stop_current(&self, expected: Option<&str>) -> io::Result<()> {
@@ -422,7 +444,10 @@ impl LocalGateway {
         if self.is_service() {
             self.systemctl("stop")?;
         } else {
-            let token = read_control_api_token(&target.settings.config_dir)?;
+            let root = target.runtime_root.as_deref().ok_or_else(|| {
+                io::Error::other("cannot verify the selected Gateway token directory")
+            })?;
+            let token = read_control_api_token(root)?;
             let response = Agent::config_builder()
                 .proxy(None)
                 .max_redirects(0)

@@ -2,12 +2,11 @@
 mod web_ui;
 
 use std::{
-    fmt::Write as _,
     fs,
     future::Future,
-    io::{self, Write},
+    io,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -25,21 +24,19 @@ use clap::{Parser, ValueEnum};
 use coda_legacy::CodaLegacy;
 use coda_linus64::CodaLinus64;
 use gateway::{
-    AddProxyByEndpoint, AddProxyDevice, CONTROL_API_TOKEN_BYTES, CONTROL_API_TOKEN_FILE,
-    ControlApiError, DEFAULT_CONFIG_DIR, NativeCommand, NativeCommandResult, SetProxyValue,
-    StaticIpv4Request, StaticIpv4Result,
+    AddProxyByEndpoint, AddProxyDevice, ControlApiError, DEFAULT_CONFIG_DIR, NativeCommand,
+    NativeCommandResult, SetProxyValue, StaticIpv4Request, StaticIpv4Result,
     config::ConfigFile,
-    read_daemon_control_api_token,
     startup::{
         INSTANCE_HEADER, RunningGateway, SHUTDOWN_PATH, STARTUP_REQUEST_ENV, StartupOptions,
         StartupRequest, StartupStore,
     },
+    token::{bearer_token_matches, load_or_create_control_api_token},
 };
 use gateway_core::{
     Adapter, EndpointSetupError, Gateway, MacAddress, NativeCommandError, NativeDevice,
     ProxyConfig, ProxyDevice, ProxyError, ProxyObject, ProxyTree,
 };
-use subtle::ConstantTimeEq;
 use tokio::{net::TcpListener, sync::Notify};
 
 #[derive(Parser)]
@@ -154,7 +151,12 @@ async fn main() -> io::Result<()> {
     .with_pending_command_capacity(config.proxy_pending_command_capacity)?
     .with_startup_logging(settings.log_proxy_startup);
     let expose_lan = settings.expose_lan;
-    let token = load_or_create_control_api_token(&config_dir)?;
+    let token_dir = if args.managed_startup {
+        &args.config_dir
+    } else {
+        &config_dir
+    };
+    let token = load_or_create_control_api_token(token_dir)?;
     let listener = TcpListener::bind(settings.address()).await?;
     let shutdown = shutdown_signal()?;
     let stop = Arc::new(Notify::new());
@@ -296,9 +298,7 @@ async fn request_shutdown(
     if !peer.ip().to_canonical().is_loopback() {
         return StatusCode::NOT_FOUND;
     }
-    if !bearer_token(&headers)
-        .is_some_and(|presented| bool::from(state.token.as_bytes().ct_eq(presented)))
-    {
+    if !bearer_token_matches(&headers, state.token.as_bytes()) {
         return StatusCode::UNAUTHORIZED;
     }
     if headers
@@ -375,10 +375,7 @@ async fn require_bearer_token(
     request: Request,
     next: Next,
 ) -> Response {
-    // The token length is public. Compare all bytes of credentials of that length.
-    if bearer_token(request.headers())
-        .is_some_and(|presented| bool::from(expected.as_bytes().ct_eq(presented)))
-    {
+    if bearer_token_matches(request.headers(), expected.as_bytes()) {
         return next.run(request).await;
     }
 
@@ -390,53 +387,6 @@ async fn require_bearer_token(
         }),
     )
         .into_response()
-}
-
-fn bearer_token(headers: &HeaderMap) -> Option<&[u8]> {
-    let mut values = headers.get_all(header::AUTHORIZATION).iter();
-    let (scheme, token) = values.next()?.to_str().ok()?.split_once(' ')?;
-    if !scheme.eq_ignore_ascii_case("Bearer") || values.next().is_some() {
-        return None;
-    }
-    Some(token.trim_start_matches(' ').as_bytes())
-}
-
-fn load_or_create_control_api_token(directory: &Path) -> io::Result<String> {
-    match read_daemon_control_api_token(directory) {
-        Ok(token) => return Ok(token),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-
-    fs::create_dir_all(directory)?;
-    let mut random = [0; CONTROL_API_TOKEN_BYTES];
-    getrandom::fill(&mut random).map_err(io::Error::other)?;
-    let mut token = String::with_capacity(2 * random.len());
-    for byte in random {
-        write!(&mut token, "{byte:02x}").unwrap();
-    }
-
-    let mut file = tempfile::NamedTempFile::new_in(directory)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600))?;
-    }
-    file.write_all(token.as_bytes())?;
-    file.as_file().sync_all()?;
-    // Publish only a complete token, and keep the first one if daemons start concurrently.
-    match file.persist_noclobber(directory.join(CONTROL_API_TOKEN_FILE)) {
-        Ok(_) => {
-            #[cfg(unix)]
-            fs::File::open(directory)?.sync_all()?;
-            Ok(token)
-        }
-        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
-            read_daemon_control_api_token(directory)
-        }
-        Err(error) => Err(error.error),
-    }
 }
 
 async fn scan(

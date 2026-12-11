@@ -1,7 +1,7 @@
 # Router binary packages
 
 CI uploads one archive per Linux ARM target. Each archive contains
-`ocagw` and `ocagwd` at its root, the project `LICENSE` and a
+`ocagw`, `ocagwd`, and `ocagw-manager` at its root, the project `LICENSE` and a
 `THIRD_PARTY_NOTICES.md` index to the included third-party license files.
 Keep the notices together with the executables when redistributing them.
 The production WebUI ships in `ocagwd` and runs without Node.js on the rack host.
@@ -27,3 +27,40 @@ Cargo runtime dependencies, the Rust standard library, and the Stack
 repository at the resolved revision. System glibc and GCC libraries
 are supplied by the target operating system. The package includes
 their license terms for reference.
+
+## Opt-in remote daemon management
+
+On the Pi, use the systemd installer from this checkout with the matching
+Gateway binaries. To install on a fresh Pi without starting the Gateway, run
+`sudo ./packaging/install.sh --no-start <bin-directory>`. The management
+service stays disabled after installation. With Polkit installed, enable it
+locally using `sudo systemctl enable --now ocagw-manager.service`. You can
+retrieve the Gateway token locally with
+`sudo -u ocagwd ocagw token show --config-dir /var/lib/gateway`, including
+before the first daemon start.
+
+The management service listens on TCP 8081 and stays available while
+`ocagwd.service` is stopped. Set `OCAGW_MANAGER_ADDRESS` in a systemd
+drop-in if the listener needs a different bind address or port. The package
+limits the service account's systemd permission to starting, stopping, and
+restarting `ocagwd.service`. The service and the managed Gateway share the
+token in `/var/lib/gateway` even when the daemon uses a different startup
+configuration directory. A custom directory must be writable by the
+`ocagwd` account under the installed unit's filesystem policy.
+
+Remote daemon management and Control API LAN exposure are independent.
+Enable Control API LAN access in the Gateway startup options if FOH
+should also manage devices after startup. Both services use cleartext
+HTTP on the LAN, so enable them only on a trusted network.
+
+To inspect or control the remote daemon from the FOH CLI, select the
+management service with `--management-address HOST[:PORT]` on a
+`daemon` operation. For example, with `OCAGW_TOKEN` set in the
+operator's environment:
+
+```sh
+ocagw --json daemon --management-address 192.168.1.20 status
+ocagw --json daemon --management-address 192.168.1.20 start --expose-lan
+ocagw --json daemon --management-address 192.168.1.20 restart --port 8080
+ocagw --json daemon --management-address 192.168.1.20 stop
+```
