@@ -45,11 +45,27 @@ export async function scanNativeDevices(request: ControlRequest): Promise<ScanCa
   return response.json();
 }
 
-export async function addProxyByMac(request: ControlRequest, mac: string): Promise<ProxyDevice> {
-  const response = await requireSuccess(await request(`/proxies/${encodeURIComponent(mac)}`, {
+type EndpointSetup = {
+  adapter: string;
+  endpoint: string;
+  name?: string;
+  profile?: string;
+  settings: Record<string, string | number>;
+};
+
+async function postProxy(request: ControlRequest, path: string, setup: EndpointSetup | Record<string, never>): Promise<ProxyDevice> {
+  const response = await requireSuccess(await request(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: "{}",
+    body: JSON.stringify(setup),
   }));
   return response.json();
+}
+
+export function addProxyByMac(request: ControlRequest, mac: string) {
+  return postProxy(request, `/proxies/${encodeURIComponent(mac)}`, {});
+}
+
+export function addProxyByEndpoint(request: ControlRequest, setup: EndpointSetup) {
+  return postProxy(request, "/proxies", setup);
 }
