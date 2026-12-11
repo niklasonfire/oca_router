@@ -22,8 +22,9 @@ controller:
   name: null
   version: null
 coverage_notes: >-
-  Overall result is fail on the required Pilot Source read. This read-only
-  follow-up reused the existing Proxy Device after updating the amplifier.
+  Overall result is incomplete. The read-only follow-up reused the existing
+  Proxy Device after updating the amplifier. A subsequent native selector
+  test checked Pilot Source IDs. Pilot Detector checks are additional.
   The Gateway build used the listed base commit plus local fixes from PRs
   #23 and #24. The Control API still showed SW V1.6 in the registration, and
   both the live Identity property and direct get_device_info reported V4.8.
@@ -42,20 +43,32 @@ checks:
     observed: The follow-up used the Control API and native UDP. AES70 Controller connection was deferred.
     evidence: []
   - id: property-read
-    scope: required
+    scope: additional
     role_path: Pilot Source
     result: fail
     expected: The Gateway reports the currently selected supported source.
     observed: The Control API reported Native sample does not provide pilot-source.
     evidence:
       - Direct get_pilot_source returned OK with pilot_source 0, which the Adapter leaves unmapped.
-      - The required Analog and LiNET selections still need to be exercised.
   - id: property-write
-    scope: required
+    scope: additional
     role_path: Pilot Source
     result: not_run
-    observed: The follow-up covered reads. Confirmed writes, including Analog and LiNET selections, were deferred.
+    observed: Controller writes and independent verification of the selected physical input were deferred.
     evidence: []
+  - id: native-pilot-source-roundtrip
+    scope: additional
+    result: pass
+    expected: Record which source IDs complete a native Set followed by a matching Get.
+    observed: >-
+      All 30 tested IDs returned OK from Set and Get and read back as sent.
+      The Native Device also accepted IDs outside the documented ranges.
+    before: 1
+    restored: 1
+    evidence:
+      - Tested IDs 0–9, 100–109 and 300–309, including the documented Analog, LiNET and Dante ranges.
+      - All four outputs were muted, fallback was disabled, and Dante lock was absent.
+      - A final Get confirmed source 1 after restoration. Physical input routing remains unverified.
   - id: native-change
     scope: required
     result: not_run

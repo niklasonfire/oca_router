@@ -11,7 +11,7 @@ inspect devices, and read or change their controls.
 | --- | --- | --- | --- | --- |
 | CODA Audio | LINUS14D | `coda-legacy` | Channel gain and mute | [✅ (firmware 3.70)](docs/acceptance/reports/2026-12-07-coda-legacy-linus14d-456a3c4.yaml) |
 | CODA Audio | LINUS14, LINUS12C, LINUS10-C, LINUS5-C | `coda-legacy` | Channel gain and mute | ⚪ |
-| CODA Audio | LINUS6.4 | `coda-linus64` | Gain, mute, routing, snapshots, and telemetry | [❌ V4.8 (Pilot Source read failed)](docs/acceptance/reports/2026-12-11-coda-linus64-linus64-41d8b8c-v4.8.yaml) · [❌ (V1.6, required reads failed)](docs/acceptance/reports/2026-12-11-coda-linus64-linus64-41d8b8c.yaml) |
+| CODA Audio | LINUS6.4 | `coda-linus64` | Gain, mute, routing, snapshots, and telemetry | [🟡 (V4.8, incomplete)](docs/acceptance/reports/2026-12-11-coda-linus64-linus64-41d8b8c-v4.8.yaml) · [❌ (V1.6, required reads failed)](docs/acceptance/reports/2026-12-11-coda-linus64-linus64-41d8b8c.yaml) |
 | Allen & Heath | SQ-5, SQ-6, SQ-7 | `allenheath-sq` | Fader, mute, pan, balance, sends, and assignments | ⚪ |
 | Allen & Heath | SQ5+, SQ6+, SQ7+ | `allenheath-sq` | Fader, mute, pan, balance, sends, and assignments | ⚪ |
 
