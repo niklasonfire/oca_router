@@ -147,7 +147,7 @@ impl SwitchProperty {
     }
 }
 
-fn known_source(id: u64) -> bool {
+pub(crate) fn known_source(id: u64) -> bool {
     PILOT_SOURCES.contains(&id) || (301..=308).contains(&id)
 }
 

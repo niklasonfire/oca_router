@@ -55,18 +55,18 @@ Each role path below resolves in the LINUS6.4 profile. Substitute 1 through 4 fo
 
 | Role path | Class and wire value |
 | --- | --- |
-| `Channel {channel}/Gain` | `OcaGain` in dB. Gain is rounded to a tenth of a dB. |
+| `Channel {channel}/Gain` | `OcaGain` in dB. The range is −99 to +15 dB, rounded to a tenth of a dB. |
 | `Channel {channel}/Mute` | `OcaMute` with the standard muted/unmuted enum. |
 | `All Channel Mute State` | `OcaStringSensor` yielding `Muted`, `Unmuted` or `Mixed`. |
-| `Channel {channel}/Delay` | `OcaDelay` in seconds. Native delay is in milliseconds. |
+| `Channel {channel}/Delay` | `OcaDelay` from 0 to 0.250 s (0–250 ms native on V4.8). |
 | `Standby` | `OcaSwitch` with Operating and Standby. |
 | `Fallback Enable`, `Channel {channel}/Sine Impedance Measurement` | `OcaSwitch` with Disabled and Enabled. Start sine excitation only through deliberate operator input. |
 | `Fallback Active`, `Bridge 1-2 Active`, `Bridge 3-4 Active` | `OcaBooleanSensor`. |
 | `Fallback Time` | `OcaFloat32Sensor` in native units. The manual does not define the unit. |
 | `Pilot Source` | `OcaSwitch` with Analog 1–4 and LiNET 1–8. The one-based OCA position 5 maps to native ID 101. |
-| `Pilot Detector/Frequency` | `OcaFrequencyActuator` in hertz. |
-| `Pilot Detector/Threshold dBFS` | `OcaFloat32Actuator` in dBFS. |
-| `Pilot Detector/On Time`, `Pilot Detector/Off Time` | `OcaDelay` in seconds. The native fields are in milliseconds. |
+| `Pilot Detector/Frequency` | `OcaFrequencyActuator` from 0 to 96000 Hz. |
+| `Pilot Detector/Threshold dBFS` | `OcaFloat32Actuator` from −144 to +12 dBFS. |
+| `Pilot Detector/On Time`, `Pilot Detector/Off Time` | `OcaDelay` from 0 to 65.536 seconds. The Adapter drops fractional milliseconds before writing. |
 | `Pilot Detector/Source ID` | `OcaFloat32Sensor` with native ID 1–4, 101–108 or 301–308. Use this sensor while Dante is selected. |
 | `Channel {channel}/Impedance Points` | `OcaJsonActuator` with an array of `{freq, min, max, level}` number objects. The native `level` is in volts. A Set replaces the complete list. An empty array clears it. Frequency must be positive, the bounds must be nonnegative and ordered, and level must be nonnegative. |
 | `Snapshots/Catalogue` | `OcaJsonSensor` with `{"folders":[{"folder":"17","files":["17 Delay Rack          "]}]}`. The actual result includes every reported folder and its files. Join the folder and file with `/` and retain the original padding. |
@@ -88,6 +88,21 @@ The JSON value classes use an OcaString with a 4,096-byte UTF-8 limit. Set the v
 The Control API takes scalar input or a structured `value` in the PUT body. The CLI accepts the same scalar or a shell-quoted JSON object or array. Live generic numeric and Boolean values appear as `{"number":...}` and `{"boolean":...}`. A structured value appears as `{"json":...}`. Strings appear directly. Gain, Mute and Switch keep their existing representations.
 
 The pinned stack advertises standard ClassIDs `1.1.1.8` for `OcaFrequencyActuator` and `1.1.2.1.12` for `OcaStringSensor`. Stock AES70.js 2.0.23 resolves both during tree discovery. [Stack device YAML reference](https://github.com/niklasonfire/oca_rust_opus/blob/3a4564ec77bf201ad834112c01eab4bd5f99c60f/docs/device-yaml.md)
+
+### Measured ranges on LINUS6.4 V4.8
+
+The [native range report](acceptance/reports/2026-12-14-coda-linus64-linus64-41d8b8c-v4.8-ranges.yaml)
+records the channel and Pilot Detector probes. Channel 2 accepted 250 ms and
+rejected 250.001 ms. It accepted +15 dB and rejected +15.1 dB. Use those
+channel limits for this profile. The [LINUS Control manual, §§6.2.1–6.2.2](https://linus-control-docs.pages.dev/operation_manual)
+describes relative group adjustments and does not establish these channel limits.
+
+The pilot ranges above are Gateway operating windows bounded by tested values.
+The [protocol sections on pilot frequency, threshold and timers](https://linus-control-docs.pages.dev/third_party_linus64#get_pilot_freq)
+give units without DSP limits. V4.8 stored even negative frequencies and
+times. A matching GET only verifies storage. The Native Simulator enforces
+the profile's writable ranges and mapped source IDs. Fallback Time is
+read-only and returned 2. Its display scale remains provisional.
 
 ### Pilot Detector hardware verification
 

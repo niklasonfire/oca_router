@@ -448,7 +448,7 @@ async fn detector_and_impedance_settings_round_trip_and_reject_malformed_values_
             "get_pilot_timer_edge_down",
             "time",
             "pilot_timer_edge_down",
-            json!(901.5),
+            json!(901.0),
             json!(-1),
         ),
         (
@@ -456,7 +456,7 @@ async fn detector_and_impedance_settings_round_trip_and_reject_malformed_values_
             "get_pilot_timer_edge_up",
             "time",
             "pilot_timer_edge_up",
-            json!(127.25),
+            json!(127.0),
             json!(null),
         ),
         (
@@ -481,6 +481,22 @@ async fn detector_and_impedance_settings_round_trip_and_reject_malformed_values_
             peer,
             json!({"command":get}),
             json!({(get_field):value}),
+        )
+        .await;
+    }
+    for edge in ["up", "down"] {
+        check_ok(
+            &socket,
+            peer,
+            json!({"command":format!("set_pilot_timer_edge_{edge}"),"time":901.5}),
+            json!({"time":901.0}),
+        )
+        .await;
+        check_ok(
+            &socket,
+            peer,
+            json!({"command":format!("get_pilot_timer_edge_{edge}")}),
+            json!({(format!("pilot_timer_edge_{edge}")):901.0}),
         )
         .await;
     }
@@ -545,6 +561,11 @@ async fn detector_and_impedance_settings_round_trip_and_reject_malformed_values_
         json!({"command":sine,"channel":5,"enable":true}),
         json!({"command":get_sine,"channel":"2"}),
         json!({"command":"set_channel_delay","channel":1,"delay":-1}),
+        json!({"command":"set_channel_delay","channel":1,"delay":250.001}),
+        json!({"command":"set_pilot_source","source":5}),
+        json!({"command":"set_pilot_threshold","threshold":13}),
+        json!({"command":"set_pilot_freq","freq":96001}),
+        json!({"command":"set_pilot_timer_edge_up","time":65537}),
         json!({"command":"set_channel_gain_down","channel":1,"step":-1}),
         json!({"command":"set_channel_gain_up","channel":1,"step":1000}),
         json!({"command":"set_mute_all","enable":"true"}),

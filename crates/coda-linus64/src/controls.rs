@@ -4,18 +4,29 @@ use gateway_core::{MAX_PROPERTY_TEXT, ObjectAddress, PropertyClass, PropertyValu
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{invalid_reply, operations::WireRequest, profile::OUTPUTS};
+use crate::{
+    invalid_reply,
+    operations::WireRequest,
+    profile::{MAX_CHANNEL_DELAY_SECONDS, OUTPUTS},
+};
 
-pub(crate) const DELAY: PropertyClass = PropertyClass::Delay {
-    max_seconds: f32::MAX,
+// Tested V4.8 operating windows, not DSP limits. The firmware even echoes
+// negative frequencies and timers. See the hardware range report.
+pub(crate) const MAX_TIMER_MS: u32 = 65_536;
+pub(crate) const MAX_FREQ_HZ: f32 = 96_000.0;
+pub(crate) const MIN_THRESHOLD_DBFS: f32 = -144.0;
+pub(crate) const MAX_THRESHOLD_DBFS: f32 = 12.0;
+
+pub(crate) const PILOT_TIMER: PropertyClass = PropertyClass::Delay {
+    max_seconds: MAX_TIMER_MS as f32 / 1000.0,
 };
 pub(crate) const FREQUENCY: PropertyClass = PropertyClass::Frequency {
-    min_hz: f32::MIN_POSITIVE,
-    max_hz: f32::MAX,
+    min_hz: 0.0,
+    max_hz: MAX_FREQ_HZ,
 };
 pub(crate) const THRESHOLD: PropertyClass = PropertyClass::FloatActuator {
-    min: f32::MIN,
-    max: 0.0,
+    min: MIN_THRESHOLD_DBFS,
+    max: MAX_THRESHOLD_DBFS,
 };
 #[derive(Clone, Copy)]
 pub(crate) enum Control {
@@ -115,7 +126,14 @@ impl Control {
                 points
             }
             (_, PropertyValue::Float { number }) if self.valid_number(*number) => {
-                json!(number * self.scale())
+                let native = number * self.scale();
+                if matches!(self, Self::PilotOffTime | Self::PilotOnTime) {
+                    // V4.8 truncates fractional milliseconds. Allow one ULP for
+                    // decimal inputs such as 1.001 s that scale just below 1001.
+                    json!(native.next_up().trunc())
+                } else {
+                    json!(native)
+                }
             }
             _ => return Err(invalid("Invalid LINUS6.4 property value")),
         };
@@ -178,9 +196,14 @@ impl Control {
         number.is_finite()
             && (number as f32).is_finite()
             && match self {
-                Self::Delay(_) | Self::PilotOffTime | Self::PilotOnTime => number >= 0.0,
-                Self::PilotFrequency => number > 0.0 && number as f32 > 0.0,
-                Self::PilotThreshold => number <= 0.0,
+                Self::Delay(_) => (0.0..=f64::from(MAX_CHANNEL_DELAY_SECONDS)).contains(&number),
+                Self::PilotOffTime | Self::PilotOnTime => {
+                    (0.0..=f64::from(MAX_TIMER_MS) / 1000.0).contains(&number)
+                }
+                Self::PilotFrequency => (0.0..=f64::from(MAX_FREQ_HZ)).contains(&number),
+                Self::PilotThreshold => (f64::from(MIN_THRESHOLD_DBFS)
+                    ..=f64::from(MAX_THRESHOLD_DBFS))
+                    .contains(&number),
                 _ => true,
             }
     }

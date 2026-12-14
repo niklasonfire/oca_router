@@ -250,8 +250,9 @@ bridge state, snapshots, identity and device telemetry have dedicated roles.
 The CLI, Control API and OCP.1 share confirmed values and a per-device
 transaction queue. Subscribe to OCA `PropertyChanged` for updates from
 confirmed writes and polls. The default 200 ms deadline covers identity
-verification and acknowledgement for ordinary writes. The provisional gain
-range is −99.0 to +15.0 dB in 0.1 dB steps. Enable sine impedance measurement
+verification and acknowledgement for ordinary writes. The measured V4.8 gain
+range is −99.0 to +15.0 dB in 0.1 dB steps. Channel Delay accepts 0 to
+0.250 seconds (250 ms). Enable sine impedance measurement
 only when the installation is ready for intentional output excitation.
 [LINUS6.4 command matrix and argument schemas](linus64-command-matrix.md)
 
