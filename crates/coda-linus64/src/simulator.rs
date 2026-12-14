@@ -12,8 +12,9 @@ use serde_json::{Map, Value, json};
 use crate::{
     GET_DEVICE_INFO,
     codec::JsonDatagramCodec,
+    controls::{MAX_FREQ_HZ, MAX_THRESHOLD_DBFS, MAX_TIMER_MS, MIN_THRESHOLD_DBFS},
     network::{ipv4_field, validate_static_ipv4},
-    profile::{MAX_GAIN_DB, MIN_GAIN_DB, MODEL, OUTPUTS},
+    profile::{MAX_CHANNEL_DELAY_SECONDS, MAX_GAIN_DB, MIN_GAIN_DB, MODEL, OUTPUTS},
     simulator_telemetry::validate_sample,
 };
 
@@ -357,7 +358,7 @@ impl State {
             "get_pilot_freq" => json!({"pilot_freq": settings.pilot_freq}),
             "set_pilot_freq" => {
                 let freq = number(request, "freq")?;
-                if freq <= 0.0 {
+                if !(0.0..=f64::from(MAX_FREQ_HZ)).contains(&freq) {
                     return Err("invalid pilot frequency");
                 }
                 settings.pilot_freq = freq;
@@ -365,26 +366,32 @@ impl State {
             }
             "get_pilot_threshold" => json!({"pilot_threshold": settings.pilot_threshold}),
             "set_pilot_threshold" => {
-                settings.pilot_threshold = number(request, "threshold")?;
+                let threshold = number(request, "threshold")?;
+                if !(f64::from(MIN_THRESHOLD_DBFS)..=f64::from(MAX_THRESHOLD_DBFS))
+                    .contains(&threshold)
+                {
+                    return Err("invalid pilot threshold");
+                }
+                settings.pilot_threshold = threshold;
                 json!({"threshold": settings.pilot_threshold})
             }
             "get_pilot_timer_edge_down" => {
                 json!({"pilot_timer_edge_down": settings.pilot_off_time})
             }
             "set_pilot_timer_edge_down" => {
-                settings.pilot_off_time = nonnegative(request, "time")?;
+                settings.pilot_off_time = pilot_timer(request)?;
                 json!({"time": settings.pilot_off_time})
             }
             "get_pilot_timer_edge_up" => json!({"pilot_timer_edge_up": settings.pilot_on_time}),
             "set_pilot_timer_edge_up" => {
-                settings.pilot_on_time = nonnegative(request, "time")?;
+                settings.pilot_on_time = pilot_timer(request)?;
                 json!({"time": settings.pilot_on_time})
             }
             "get_pilot_source" => json!({"pilot_source": settings.pilot_source}),
             "set_pilot_source" => {
                 settings.pilot_source = request["source"]
                     .as_u64()
-                    .filter(|source| matches!(source, 1..=8 | 101..=108 | 301..=308))
+                    .filter(|source| crate::switch::known_source(*source))
                     .ok_or("invalid pilot source")?;
                 json!({"source": settings.pilot_source})
             }
@@ -449,7 +456,11 @@ impl Output {
             }
             "get_channel_delay" => json!({"delay": self.delay}),
             "set_channel_delay" => {
-                self.delay = nonnegative(request, "delay")?;
+                let delay = nonnegative(request, "delay")?;
+                if delay > f64::from(MAX_CHANNEL_DELAY_SECONDS) * 1000.0 {
+                    return Err("channel delay out of range");
+                }
+                self.delay = delay;
                 json!({"delay": self.delay})
             }
             "get_channel_impedance_points_list" => {
@@ -506,6 +517,14 @@ fn number(request: &Value, field: &'static str) -> Result<f64, &'static str> {
             "gain" => "invalid gain",
             _ => "invalid numeric parameter",
         })
+}
+
+fn pilot_timer(request: &Value) -> Result<f64, &'static str> {
+    let ms = nonnegative(request, "time")?;
+    if ms > f64::from(MAX_TIMER_MS) {
+        return Err("pilot timer out of range");
+    }
+    Ok(ms.trunc())
 }
 
 fn nonnegative(request: &Value, field: &'static str) -> Result<f64, &'static str> {

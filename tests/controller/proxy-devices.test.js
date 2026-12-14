@@ -1602,6 +1602,45 @@ test('LINUS6.4 OCP.1 exposes settings, repeated actions, snapshots, identity and
     assert.equal((await native(request))[field], expected, path);
   }
 
+  for (const [role, property, min, max] of [
+    ['Frequency', 'Frequency', 0, 96000],
+    ['Threshold dBFS', 'Setting', -144, 12],
+    ['On Time', 'DelayTime', 0, Math.fround(65.536)],
+    ['Off Time', 'DelayTime', 0, Math.fround(65.536)],
+  ]) {
+    const path = `Pilot Detector/${role}`;
+    const control = objects.get(path);
+    const get = () => control[`Get${property}`]();
+    const set = (value) => control[`Set${property}`](value);
+    const [original, low, high] = await get();
+    assert.deepEqual([low, high], [min, max], path);
+    for (const bound of [min, max]) {
+      assert.deepEqual(await sqChange(control, `On${property}Changed`, () => set(bound), path),
+        [bound, 'CurrentChanged'], path);
+      assert.equal((await get()).item(0), bound, path);
+    }
+    for (const invalid of [min - 1, max + 1]) {
+      await assert.rejects(set(invalid), (error) => error.status?.name === 'ParameterOutOfRange');
+    }
+    if (property === 'DelayTime') {
+      await set(1.001);
+      assert.equal((await get()).item(0), Math.fround(1.001));
+      await set(0.9015);
+      assert.equal((await get()).item(0), Math.fround(0.901));
+    }
+    await set(original);
+  }
+
+  const channelDelay = object('Channel 2/Delay', 'OcaDelay');
+  assert.deepEqual([...(await channelDelay.GetDelayTime())], [0.125, 0, 0.25]);
+  const observer = (await tree()).get('Channel 2/Delay');
+  assert.deepEqual(await sqChange(observer, 'OnDelayTimeChanged',
+    () => channelDelay.SetDelayTime(0.25), 'Channel 2/Delay'), [0.25, 'CurrentChanged']);
+  await assert.rejects(channelDelay.SetDelayTime(0.25001),
+    (error) => error.status?.name === 'ParameterOutOfRange');
+  assert.deepEqual([...(await observer.GetDelayTime())], [0.25, 0, 0.25]);
+  assert.deepEqual([...(await channelDelay.GetDelayTime())], [0.25, 0, 0.25]);
+
   const fallback = object('Fallback Enable', 'OcaSwitch');
   await assert.rejects(submit(action('Select Secondary Source'), {}), deviceError);
   await fallback.SetPosition(2);
@@ -1643,7 +1682,8 @@ test('LINUS6.4 OCP.1 exposes settings, repeated actions, snapshots, identity and
   assert.equal((await reading('Telemetry/Input 8 Level', 'Float32')).item(0), -50);
   assert.equal(await reading('Telemetry/Dante Sample Rate', 'String'), '48K');
   await submit(action('Pilot Detector/Select Dante Source'), { input: 8 });
-  assert.equal((await reading('Pilot Detector/Source ID', 'Float32')).item(0), 308);
+  assert.deepEqual([...(await reading('Pilot Detector/Source ID', 'Float32'))], [308, 1, 308]);
+
   const telemetry = { TEMP: 33, SMPS: 238, SMPS_RAIL: -90, PILOTLEVEL: -50 };
   for (let input = 1; input <= 8; input++) telemetry[`S${input}`] = -50;
   for (let output = 1; output <= 4; output++) {
@@ -1662,6 +1702,7 @@ test('LINUS6.4 OCP.1 exposes settings, repeated actions, snapshots, identity and
   for (const [path, sensor] of floatSensors) {
     const [value, min, max] = await sensor.GetReading();
     assert.ok(Number.isFinite(value) && min <= value && value <= max, path);
+    if (path === 'Pilot Detector/Source ID') continue;
     assert.ok(Number.isInteger(Math.log2(max - min)) && max - min <= 65_536, path);
   }
 

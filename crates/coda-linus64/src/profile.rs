@@ -5,7 +5,7 @@ use gateway_core::{
 };
 
 use crate::{
-    controls::{DELAY, FREQUENCY, THRESHOLD},
+    controls::{FREQUENCY, PILOT_TIMER, THRESHOLD},
     operations::{ALL_MUTE_STATE, SNAPSHOT_CATALOGUE, SNAPSHOT_CONFORMS, SNAPSHOT_LAST},
     switch::SwitchProperty,
     telemetry,
@@ -13,7 +13,8 @@ use crate::{
 
 pub(crate) const MODEL: &str = "LINUS6.4";
 pub(crate) const OUTPUTS: u8 = 4;
-// Provisional limits pending measurement on hardware.
+pub(crate) const MAX_CHANNEL_DELAY_SECONDS: f32 = 0.25;
+// Channel limits verified by SET and GET on LINUS6.4 V4.8.
 pub(crate) const MIN_GAIN_DB: f32 = -99.0;
 pub(crate) const MAX_GAIN_DB: f32 = 15.0;
 pub(crate) const GAIN_STEPS_PER_DB: f64 = 10.0;
@@ -44,7 +45,14 @@ pub(crate) static PROFILE: LazyLock<Arc<DeviceProfile>> = LazyLock::new(|| {
                     },
                 ),
                 SwitchProperty::SineMeasurement(channel).object(4112 + u32::from(channel)),
-                leaf(added, "Delay", format!("delay/{channel}"), DELAY),
+                leaf(
+                    added,
+                    "Delay",
+                    format!("delay/{channel}"),
+                    PropertyClass::Delay {
+                        max_seconds: MAX_CHANNEL_DELAY_SECONDS,
+                    },
+                ),
                 leaf(
                     added + 1,
                     "Adjust Gain",
@@ -115,15 +123,15 @@ pub(crate) static PROFILE: LazyLock<Arc<DeviceProfile>> = LazyLock::new(|| {
             vec![
                 leaf(4331, "Frequency", "pilot-frequency", FREQUENCY),
                 leaf(4332, "Threshold dBFS", "pilot-threshold", THRESHOLD),
-                leaf(4333, "Off Time", "pilot-off-time", DELAY),
-                leaf(4334, "On Time", "pilot-on-time", DELAY),
+                leaf(4333, "Off Time", "pilot-off-time", PILOT_TIMER),
+                leaf(4334, "On Time", "pilot-on-time", PILOT_TIMER),
                 leaf(
                     4335,
                     "Source ID",
                     "pilot-source-id",
                     PropertyClass::FloatSensor {
-                        min: 0.0,
-                        max: 1024.0,
+                        min: 1.0,
+                        max: 308.0,
                     },
                 ),
                 leaf(

@@ -1,0 +1,107 @@
+schema_version: 1
+date: '2026-12-14'
+tester: Codex
+adapter: coda-linus64
+native_device:
+  model: LINUS6.4
+  device_profile: LINUS6.4
+  firmware: 'V4.8'
+  hardware_revision: 'V1.1'
+  setup: endpoint
+  settings:
+    dedicated_wired_test_link: true
+    analog_input_sample: [-88.8, -88.8, -88.8, -88.8]
+    digital_input_locks: false
+    output_mutes: [true, true, true, true]
+    fallback_enabled: false
+gateway:
+  commit: 41d8b8cb2579a4f64f3a69222d089f1aabc97661
+  artifact: null
+  host: Ubuntu x86_64
+  settings: {}
+controller:
+  name: Direct native UDP probe
+  version: 'Python 3'
+coverage_notes: >-
+  Incomplete acceptance. The commit identifies the local checkout. Direct UDP
+  requests bypassed the Gateway. This additional run measured stored settings
+  on a muted unit, without testing audible delay or pilot detection. Each SET
+  was followed by an independent GET after about 90 ms. After each sequence a
+  SET restored the initial value and a GET verified it. All four outputs stayed
+  muted. Final gains were [-20.9, 0, 0, 0] dB and all channel delays were zero.
+  The pilot endpoints below describe tested values only. Even nonsensical
+  settings can be stored. No destructive search for numeric overflow was made.
+checks:
+  - id: controller-connect
+    scope: required
+    result: not_run
+    observed: Only direct native measurements were in scope. No OCP.1 acceptance run.
+    evidence: []
+  - id: property-read
+    scope: additional
+    role_path: Fallback Time
+    result: pass
+    observed: 2
+    evidence: [get_fall_back_time returned a number without units or range metadata.]
+  - id: property-write
+    scope: additional
+    role_path: Channel 2/Gain
+    result: pass
+    units: dB
+    before: 0
+    requested: [-99, -99.1, 12, 12.1, 15, 15.1]
+    observed: [-99, -99, 12, 12.1, 15, 15]
+    restored: 0
+    evidence:
+      - set_channel_gain returned Error at -99.1 and 15.1. get_channel_gain retained the preceding value.
+  - id: property-write
+    scope: additional
+    role_path: Channel 2/Delay
+    result: pass
+    units: ms
+    before: 0
+    requested: [[1000, 1001], [0, 200, 200.01, 250, 500, 750, 999], [250.01, 256, 300, 350, 400, 450, 499, 499.99], [-0.01, 0, 249.99, 250, 250.001]]
+    observed: [[0, 0], [0, 200, 200.01, 250, 250, 250, 250], [0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 249.99, 250, 250]]
+    restored: 0
+    evidence:
+      - set_channel_delay returned Error outside 0 through 250 ms. get_channel_delay retained the preceding value.
+  - id: property-write
+    scope: additional
+    role_path: Pilot Detector/Frequency
+    result: pass
+    units: Hz
+    before: 1000
+    requested: [20, 20000, 21000, 24000, 1, 0, 24001, 48000, 48001, -1, 96000, 18550.5]
+    observed: [20, 20000, 21000, 24000, 1, 0, 24001, 48000, 48001, -1, 96000, 18550.5]
+    restored: 1000
+    evidence: [get_pilot_freq confirmed each value including -1.]
+  - id: property-write
+    scope: additional
+    role_path: Pilot Detector/Threshold dBFS
+    result: pass
+    units: dBFS
+    before: -50
+    requested: [-100, -90, -80, 0, -120, -128, -144, 1, 6, 12, -18.75]
+    observed: [-100, -90, -80, 0, -120, -128, -144, 1, 6, 12, -18.75]
+    restored: -50
+    evidence: [get_pilot_threshold confirmed each value including positive thresholds.]
+  - id: property-write
+    scope: additional
+    role_path: Pilot Detector/On Time
+    result: pass
+    units: ms
+    before: 1000
+    requested: [0, 1, 5000, 10000, 10001, 30000, 60000, 65535, 65536, 901.5, -1, 1.9, 65536]
+    observed: [0, 1, 5000, 10000, 10001, 30000, 60000, 65535, 65536, 901, -1, 1, 65536]
+    restored: 1000
+    evidence: [Both ACK and get_pilot_timer_edge_up showed truncation to whole milliseconds.]
+  - id: property-write
+    scope: additional
+    role_path: Pilot Detector/Off Time
+    result: pass
+    units: ms
+    before: 1000
+    requested: [0, 1, 5000, 10000, 10001, 30000, 60000, 65535, 65536, 901.5, -1, 1.9, 65536]
+    observed: [0, 1, 5000, 10000, 10001, 30000, 60000, 65535, 65536, 901, -1, 1, 65536]
+    restored: 1000
+    evidence: [Both ACK and get_pilot_timer_edge_down showed truncation to whole milliseconds.]
