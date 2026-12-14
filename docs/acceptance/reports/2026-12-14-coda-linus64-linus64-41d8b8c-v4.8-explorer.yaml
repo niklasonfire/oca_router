@@ -1,0 +1,963 @@
+schema_version: 1
+date: '2026-12-14'
+tester: Codex (remote)
+adapter: coda-linus64
+native_device:
+  model: LINUS6.4
+  device_profile: LINUS6.4
+  firmware: 'V4.8'
+  hardware_revision: 'V1.1'
+  setup: endpoint
+  settings:
+    dedicated_wired_test_link: true
+    analog_input_sample:
+      - -88.8
+      - -88.8
+      - -88.8
+      - -88.8
+    digital_input_locks: false
+    initial_output_mutes:
+      - true
+      - true
+      - true
+      - true
+gateway:
+  commit: 41d8b8cb2579a4f64f3a69222d089f1aabc97661
+  artifact: null
+  host: Lenovo 82TK, Ubuntu 26.04.1 LTS x86_64
+  settings:
+    proxy_advertise_mdns: false
+    control_api_expose_lan: false
+    coda_linus64_reply_timeout_ms: 200
+    active_poll_interval_ms: 1000
+controller:
+  name: AES70 Explorer (local WebSocket backend, AES70.js 2.0.23 client)
+  version: '1.0.0'
+coverage_notes: >-
+  Overall result is pass. The Gateway used the listed base commit with the local fixes from PRs
+  #23 and #24. The existing registration displayed the historical V1.6 revision. Direct CODA and
+  live OCA identity reads reported V4.8, as did both fresh registrations. The Explorer desktop
+  window was unavailable to automation. OCP.1 reads, writes and subscriptions used the running
+  Explorer WebSocket backend. Each setting was changed separately, read back directly with CODA
+  UDP and restored. Gain, Mute, Delay and sine enable reads cover all four channels. Impedance
+  Points were sampled on channels 1 and 4 with the measurement disabled. The final direct comparison
+  found all four outputs muted at 0 dB, Standby off, and Fallback Enable off.
+checks:
+  - id: setup
+    scope: required
+    result: pass
+    observed: Scan found the Native Device on the dedicated Ethernet link. Fresh setup by MAC and
+      by Endpoint both selected the LINUS6.4 Device Profile and read firmware V4.8.
+    evidence:
+      - The host default routes used other interfaces and matched before and after the checks.
+      - A temporary Gateway using the same build performed the fresh setups in sequence.
+  - id: controller-connect
+    scope: required
+    result: pass
+    observed: The running AES70 Explorer WebSocket backend forwarded an OCP.1 connection to the
+      Proxy Device. The client read the Device Manager identity and enumerated 139 objects beneath
+      the root.
+    evidence:
+      - The Device Manager MAC matched the direct native identity reply.
+      - The existing Proxy Device used TCP port 65000 and the temporary Proxy Device used TCP port
+        65110.
+  - id: property-read
+    scope: required
+    role_path: Channel 1/Mute
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: true
+    evidence:
+      - Direct get_channel_mute returned the observed value.
+  - id: property-write
+    scope: required
+    role_path: Channel 1/Mute
+    result: pass
+    before: true
+    requested: false
+    expected: false
+    observed: false
+    restored: true
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_mute verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [false, true, true, true]. All
+        four returned to [true, true, true, true].
+  - id: property-read
+    scope: required
+    role_path: Channel 2/Mute
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: true
+    evidence:
+      - Direct get_channel_mute returned the observed value.
+  - id: property-write
+    scope: required
+    role_path: Channel 2/Mute
+    result: pass
+    before: true
+    requested: false
+    expected: false
+    observed: false
+    restored: true
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_mute verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [true, false, true, true]. All
+        four returned to [true, true, true, true].
+  - id: property-read
+    scope: required
+    role_path: Channel 3/Mute
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: true
+    evidence:
+      - Direct get_channel_mute returned the observed value.
+  - id: property-write
+    scope: required
+    role_path: Channel 3/Mute
+    result: pass
+    before: true
+    requested: false
+    expected: false
+    observed: false
+    restored: true
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_mute verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [true, true, false, true]. All
+        four returned to [true, true, true, true].
+  - id: property-read
+    scope: required
+    role_path: Channel 4/Mute
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: true
+    evidence:
+      - Direct get_channel_mute returned the observed value.
+  - id: property-write
+    scope: required
+    role_path: Channel 4/Mute
+    result: pass
+    before: true
+    requested: false
+    expected: false
+    observed: false
+    restored: true
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_mute verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [true, true, true, false]. All
+        four returned to [true, true, true, true].
+  - id: property-read
+    scope: required
+    role_path: Channel 1/Gain
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 0
+    evidence:
+      - Direct get_channel_gain returned the observed value.
+  - id: property-write
+    scope: required
+    role_path: Channel 1/Gain
+    result: pass
+    before: 0
+    requested: -0.5
+    expected: -0.5
+    observed: -0.5
+    restored: 0
+    units: dB
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_gain verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [-0.5, 0, 0, 0]. All four returned
+        to [0, 0, 0, 0].
+  - id: property-read
+    scope: required
+    role_path: Channel 2/Gain
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 0
+    evidence:
+      - Direct get_channel_gain returned the observed value.
+  - id: property-write
+    scope: required
+    role_path: Channel 2/Gain
+    result: pass
+    before: 0
+    requested: -1
+    expected: -1
+    observed: -1
+    restored: 0
+    units: dB
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_gain verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [0, -1, 0, 0]. All four returned
+        to [0, 0, 0, 0].
+  - id: property-read
+    scope: required
+    role_path: Channel 3/Gain
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 0
+    evidence:
+      - Direct get_channel_gain returned the observed value.
+  - id: property-write
+    scope: required
+    role_path: Channel 3/Gain
+    result: pass
+    before: 0
+    requested: -1.5
+    expected: -1.5
+    observed: -1.5
+    restored: 0
+    units: dB
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_gain verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [0, 0, -1.5, 0]. All four returned
+        to [0, 0, 0, 0].
+  - id: property-read
+    scope: required
+    role_path: Channel 4/Gain
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 0
+    evidence:
+      - Direct get_channel_gain returned the observed value.
+  - id: property-write
+    scope: required
+    role_path: Channel 4/Gain
+    result: pass
+    before: 0
+    requested: -2
+    expected: -2
+    observed: -2
+    restored: 0
+    units: dB
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_gain verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [0, 0, 0, -2]. All four returned
+        to [0, 0, 0, 0].
+  - id: property-read
+    scope: required
+    role_path: Standby
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: false
+    evidence:
+      - Direct get_standby returned the observed value.
+  - id: property-write
+    scope: required
+    role_path: Standby
+    result: pass
+    before: false
+    requested: true
+    expected: true
+    observed: true
+    restored: false
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_standby verified the requested and
+        restored values.
+  - id: property-read
+    scope: required
+    role_path: Fallback Enable
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: false
+    evidence:
+      - Direct get_fall_back_enabled returned the observed value.
+  - id: property-write
+    scope: required
+    role_path: Fallback Enable
+    result: pass
+    before: false
+    requested: true
+    expected: true
+    observed: true
+    restored: false
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_fall_back_enabled verified the requested
+        and restored values.
+  - id: property-read
+    scope: required
+    role_path: Channel 1/Sine Impedance Measurement
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: false
+    evidence:
+      - Direct get_channel_sine_impedance_measurement_enable returned the observed value.
+  - id: property-read
+    scope: required
+    role_path: Channel 2/Sine Impedance Measurement
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: false
+    evidence:
+      - Direct get_channel_sine_impedance_measurement_enable returned the observed value.
+  - id: property-read
+    scope: required
+    role_path: Channel 3/Sine Impedance Measurement
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: false
+    evidence:
+      - Direct get_channel_sine_impedance_measurement_enable returned the observed value.
+  - id: property-read
+    scope: required
+    role_path: Channel 4/Sine Impedance Measurement
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: false
+    evidence:
+      - Direct get_channel_sine_impedance_measurement_enable returned the observed value.
+  - id: property-read
+    scope: additional
+    role_path: Channel 1/Delay
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 0
+    evidence:
+      - Direct get_channel_delay returned the observed value.
+  - id: property-write
+    scope: additional
+    role_path: Channel 1/Delay
+    result: pass
+    before: 0
+    requested: 5
+    expected: 5
+    observed: 5
+    restored: 0
+    units: ms (native), s (OCA)
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_delay verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [5, 0, 0, 0]. All four returned
+        to [0, 0, 0, 0].
+  - id: property-read
+    scope: additional
+    role_path: Channel 2/Delay
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 0
+    evidence:
+      - Direct get_channel_delay returned the observed value.
+  - id: property-write
+    scope: additional
+    role_path: Channel 2/Delay
+    result: pass
+    before: 0
+    requested: 10
+    expected: 10
+    observed: 10
+    restored: 0
+    units: ms (native), s (OCA)
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_delay verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [0, 10, 0, 0]. All four returned
+        to [0, 0, 0, 0].
+  - id: property-read
+    scope: additional
+    role_path: Channel 3/Delay
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 0
+    evidence:
+      - Direct get_channel_delay returned the observed value.
+  - id: property-write
+    scope: additional
+    role_path: Channel 3/Delay
+    result: pass
+    before: 0
+    requested: 15
+    expected: 15
+    observed: 15
+    restored: 0
+    units: ms (native), s (OCA)
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_delay verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [0, 0, 15, 0]. All four returned
+        to [0, 0, 0, 0].
+  - id: property-read
+    scope: additional
+    role_path: Channel 4/Delay
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 0
+    evidence:
+      - Direct get_channel_delay returned the observed value.
+  - id: property-write
+    scope: additional
+    role_path: Channel 4/Delay
+    result: pass
+    before: 0
+    requested: 20
+    expected: 20
+    observed: 20
+    restored: 0
+    units: ms (native), s (OCA)
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_delay verified the requested
+        and restored values.
+      - The four native values in channel order after the Set were [0, 0, 0, 20]. All four returned
+        to [0, 0, 0, 0].
+  - id: property-read
+    scope: additional
+    role_path: Channel 1/Impedance Points
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value:
+      - min: 2
+        freq: 1000
+        max: 16
+        level: 2
+      - min: 2
+        freq: 1000
+        max: 16
+        level: 2
+    evidence:
+      - Direct get_channel_impedance_points_list returned the observed value.
+  - id: property-write
+    scope: additional
+    role_path: Channel 1/Impedance Points
+    result: pass
+    before:
+      - min: 2
+        freq: 1000
+        max: 16
+        level: 2
+      - min: 2
+        freq: 1000
+        max: 16
+        level: 2
+    requested: &id001
+      - min: 2
+        freq: 1000
+        max: 17
+        level: 2
+      - min: 2
+        freq: 1000
+        max: 16
+        level: 2
+    expected: *id001
+    observed:
+      - min: 2
+        freq: 1000
+        level: 2
+        max: 17
+      - min: 2
+        freq: 1000
+        level: 2
+        max: 16
+    restored:
+      - min: 2
+        freq: 1000
+        level: 2
+        max: 16
+      - min: 2
+        freq: 1000
+        level: 2
+        max: 16
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_impedance_points_list verified
+        the requested and restored values.
+  - id: property-read
+    scope: additional
+    role_path: Channel 4/Impedance Points
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value:
+      - min: 2
+        freq: 1000
+        max: 16
+        level: 2
+      - min: 2
+        freq: 1000
+        max: 16
+        level: 2
+    evidence:
+      - Direct get_channel_impedance_points_list returned the observed value.
+  - id: property-write
+    scope: additional
+    role_path: Channel 4/Impedance Points
+    result: pass
+    before:
+      - min: 2
+        freq: 1000
+        max: 16
+        level: 2
+      - min: 2
+        freq: 1000
+        max: 16
+        level: 2
+    requested: &id002
+      - min: 2
+        freq: 1000
+        max: 17
+        level: 2
+      - min: 2
+        freq: 1000
+        max: 16
+        level: 2
+    expected: *id002
+    observed:
+      - min: 2
+        freq: 1000
+        level: 2
+        max: 17
+      - min: 2
+        freq: 1000
+        level: 2
+        max: 16
+    restored:
+      - min: 2
+        freq: 1000
+        level: 2
+        max: 16
+      - min: 2
+        freq: 1000
+        level: 2
+        max: 16
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_channel_impedance_points_list verified
+        the requested and restored values.
+  - id: property-read
+    scope: additional
+    role_path: Pilot Source
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 1
+    evidence:
+      - Direct get_pilot_source returned the observed value.
+  - id: property-write
+    scope: additional
+    role_path: Pilot Source
+    result: pass
+    before: 1
+    requested: 2
+    expected: 2
+    observed: 2
+    restored: 1
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_pilot_source verified the requested
+        and restored values.
+  - id: property-read
+    scope: additional
+    role_path: Pilot Detector/Frequency
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 1000
+    evidence:
+      - Direct get_pilot_freq returned the observed value.
+  - id: property-write
+    scope: additional
+    role_path: Pilot Detector/Frequency
+    result: pass
+    before: 1000
+    requested: 900
+    expected: 900
+    observed: 900
+    restored: 1000
+    units: Hz
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_pilot_freq verified the requested
+        and restored values.
+  - id: property-read
+    scope: additional
+    role_path: Pilot Detector/Threshold dBFS
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: -50
+    evidence:
+      - Direct get_pilot_threshold returned the observed value.
+  - id: property-write
+    scope: additional
+    role_path: Pilot Detector/Threshold dBFS
+    result: pass
+    before: -50
+    requested: -51
+    expected: -51
+    observed: -51
+    restored: -50
+    units: dBFS
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_pilot_threshold verified the requested
+        and restored values.
+  - id: property-read
+    scope: additional
+    role_path: Pilot Detector/Off Time
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 1000
+    evidence:
+      - Direct get_pilot_timer_edge_down returned the observed value.
+  - id: property-write
+    scope: additional
+    role_path: Pilot Detector/Off Time
+    result: pass
+    before: 1000
+    requested: 1100
+    expected: 1100
+    observed: 1100
+    restored: 1000
+    units: ms (native), s (OCA)
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_pilot_timer_edge_down verified the
+        requested and restored values.
+  - id: property-read
+    scope: additional
+    role_path: Pilot Detector/On Time
+    result: pass
+    observed: The OCP.1 reading agreed with the independent native reading.
+    value: 1000
+    evidence:
+      - Direct get_pilot_timer_edge_up returned the observed value.
+  - id: property-write
+    scope: additional
+    role_path: Pilot Detector/On Time
+    result: pass
+    before: 1000
+    requested: 1100
+    expected: 1100
+    observed: 1100
+    restored: 1000
+    units: ms (native), s (OCA)
+    evidence:
+      - AES70 Explorer WebSocket Set returned OK. Direct get_pilot_timer_edge_up verified the requested
+        and restored values.
+  - id: native-change
+    scope: required
+    role_path: Channel 1/Mute
+    result: pass
+    observed: The subscribed Explorer connection received CurrentChanged after a direct native
+      Set. Elapsed time is measured from the start of the native Set.
+    expected: false
+    value: false
+    restored: true
+    elapsed_ms: 622
+    evidence:
+      - The Controller made no property Get while waiting for the event. Direct CODA Gets confirmed
+        the change and restoration.
+  - id: native-change
+    scope: required
+    role_path: Channel 1/Gain
+    result: pass
+    observed: The subscribed Explorer connection received CurrentChanged after a direct native
+      Set. Elapsed time is measured from the start of the native Set.
+    expected: -0.5
+    value: -0.5
+    restored: 0
+    elapsed_ms: 961
+    evidence:
+      - The Controller made no property Get while waiting for the event. Direct CODA Gets confirmed
+        the change and restoration.
+  - id: native-change
+    scope: additional
+    role_path: Channel 1/Delay
+    result: pass
+    observed: The subscribed Explorer connection received CurrentChanged after a direct native
+      Set. Elapsed time is measured from the start of the native Set.
+    expected: 5
+    value: 5.0
+    restored: 0
+    elapsed_ms: 1031
+    evidence:
+      - The Controller made no property Get while waiting for the event. Direct CODA Gets confirmed
+        the change and restoration.
+  - id: native-change
+    scope: required
+    role_path: Standby
+    result: pass
+    observed: The subscribed Explorer connection received CurrentChanged after a direct native
+      Set. Elapsed time is measured from the start of the native Set.
+    expected: true
+    value: true
+    restored: false
+    elapsed_ms: 6113
+    evidence:
+      - The Controller made no property Get while waiting for the event. Direct CODA Gets confirmed
+        the change and restoration.
+  - id: native-change
+    scope: required
+    role_path: Fallback Enable
+    result: pass
+    observed: The subscribed Explorer connection received CurrentChanged after a direct native
+      Set. Elapsed time is measured from the start of the native Set.
+    expected: true
+    value: true
+    restored: false
+    elapsed_ms: 1251
+    evidence:
+      - The Controller made no property Get while waiting for the event. Direct CODA Gets confirmed
+        the change and restoration.
+  - id: native-change
+    scope: additional
+    role_path: Pilot Source
+    result: pass
+    observed: The subscribed Explorer connection received CurrentChanged after a direct native
+      Set. Elapsed time is measured from the start of the native Set.
+    expected: 2
+    value: 2
+    restored: 1
+    elapsed_ms: 960
+    evidence:
+      - The Controller made no property Get while waiting for the event. Direct CODA Gets confirmed
+        the change and restoration.
+  - id: offline-recovery
+    scope: required
+    result: pass
+    observed: The Explorer Gain Set returned DeviceError while the dedicated Ethernet interface
+      was disconnected. After reactivation, the same Explorer connection read 0 dB in agreement
+      with direct CODA UDP after 3985 ms.
+    evidence:
+      - The direct identity Get failed while the link was down. The rejected Gain Set requested
+        −0.5 dB.
+      - The live Gain was 0 dB after recovery and the host default routes matched.
+  - id: gateway-restart
+    scope: required
+    result: pass
+    observed: The Gateway started a new process. The existing Proxy Device returned with the same
+      MAC, name, Device Profile and TCP port.
+    evidence:
+      - Without setup, the Explorer connection read live firmware V4.8 and channel 1 Gain 0 dB.
+        Direct CODA UDP agreed.
+  - id: property-read
+    scope: additional
+    role_path: Fallback Active
+    result: pass
+    observed: The OCP.1 reading matched the direct native reading.
+    value: false
+    evidence:
+      - Direct get_fall_back_active agreed.
+  - id: property-read
+    scope: additional
+    role_path: Fallback Time
+    result: pass
+    observed: The OCP.1 reading matched the direct native reading.
+    value: 2
+    evidence:
+      - Direct get_fall_back_time agreed.
+  - id: property-read
+    scope: additional
+    role_path: Bridge 1-2 Active
+    result: pass
+    observed: The OCP.1 reading matched the direct native reading.
+    value: false
+    evidence:
+      - Direct get_bridge_mode_12 agreed.
+  - id: property-read
+    scope: additional
+    role_path: Bridge 3-4 Active
+    result: pass
+    observed: The OCP.1 reading matched the direct native reading.
+    value: false
+    evidence:
+      - Direct get_bridge_mode_34 agreed.
+  - id: property-read
+    scope: additional
+    role_path: Pilot Detector/Source ID
+    result: pass
+    observed: The OCP.1 reading matched the direct native reading.
+    value: 1
+    evidence:
+      - Direct get_pilot_source agreed.
+  - id: telemetry-readback
+    scope: additional
+    result: pass
+    observed: All 55 supplied fields agreed in the direct comparison or on resampling.
+    evidence:
+      - 54 fields agreed on the initial comparison. Channel 1 Output Current initially read 0.5
+        in OCP.1 and 0.4 in direct UDP. All 24 subsequent paired samples gave 0.4 on both paths.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Telemetry/Input 5 Level
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted S5.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Telemetry/Input 6 Level
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted S6.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Telemetry/Input 7 Level
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted S7.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Telemetry/Input 8 Level
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted S8.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Telemetry/AES Input 3 Lock
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted AES3LOCK.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Telemetry/AES Input 3 Sample Rate
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted AES3FS.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Telemetry/AES Input 4 Lock
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted AES4LOCK.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Telemetry/AES Input 4 Sample Rate
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted AES4FS.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Channel 1/Telemetry/Dynamics 1 Gain Reduction
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted GR1DYN1.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Channel 1/Telemetry/Dynamics 2 Gain Reduction
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted GR2DYN1.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Channel 2/Telemetry/Dynamics 1 Gain Reduction
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted GR1DYN2.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Channel 2/Telemetry/Dynamics 2 Gain Reduction
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted GR2DYN2.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Channel 3/Telemetry/Dynamics 1 Gain Reduction
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted GR1DYN3.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Channel 3/Telemetry/Dynamics 2 Gain Reduction
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted GR2DYN3.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Channel 4/Telemetry/Dynamics 1 Gain Reduction
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted GR1DYN4.
+  - id: optional-telemetry-unavailable
+    scope: additional
+    role_path: Channel 4/Telemetry/Dynamics 2 Gain Reduction
+    result: pass
+    observed: The Proxy Device returned DeviceError for an omitted optional firmware field.
+    evidence:
+      - Direct get_readback omitted GR2DYN4.
+  - id: snapshot-reads
+    scope: additional
+    result: pass
+    observed: The catalogue contained 23 folders and 1 snapshot. The last-loaded path and false
+      conformance agreed.
+    evidence:
+      - Direct get_snapshot_folders, get_snapshot_files and get_snapshot_last_loaded agreed with
+        the Explorer readings.
+  - id: adjust-gain
+    scope: additional
+    role_path: Channel 1/Adjust Gain
+    result: pass
+    observed: A −0.5 dB action changed channel 1 Gain from 0 to −0.5 dB and the original Gain was
+      restored.
+    evidence:
+      - Direct get_channel_gain verified both values.
+  - id: mute-all
+    scope: additional
+    role_path: Mute All Channels
+    result: pass
+    observed: The action muted channel 1 while the other outputs were already muted. The aggregate
+      Explorer state changed from Mixed to Muted.
+    evidence:
+      - Four direct get_channel_mute replies confirmed the state and the original all-muted baseline
+        was restored.
+  - id: fallback-source-actions
+    scope: additional
+    result: pass
+    observed: The manual secondary-source action selected source_sec with fallback active. The
+      primary-source action restored source_pri, and Fallback Enable was restored to Disabled.
+    evidence:
+      - Direct get_readback and get_fall_back_active verified both states.
+  - id: sine-impedance-excitation
+    scope: additional
+    result: not_run
+    observed: The test used silent sources. The intentional excitation check requires a prepared
+      output fixture.
+    evidence: []
+  - id: physical-failover
+    scope: additional
+    result: not_run
+    observed: Automatic failover and signal routing require known primary and secondary input signals.
+    evidence: []
+  - id: snapshot-recall
+    scope: additional
+    role_path: Snapshots/Recall
+    result: not_run
+    observed: The Native Device reported no loaded snapshot and running-state conformance was false.
+      A recall would replace the current state without a verified restore snapshot.
+    evidence: []
+  - id: clear-group
+    scope: additional
+    role_path: Clear Group
+    result: not_run
+    observed: No reversible group assignment or native getter was available for independent verification.
+    evidence: []
+  - id: identify
+    scope: additional
+    role_path: Identify
+    result: not_run
+    observed: Identify has no native Get. The test did not have an independent observation of the
+      front panel.
+    evidence: []
+  - id: pilot-dante-source
+    scope: additional
+    role_path: Pilot Detector/Select Dante Source
+    result: not_run
+    observed: No Dante input was locked or active. The analog selector was verified using the native
+      source ID.
+    evidence: []
+  - id: static-ipv4-move
+    scope: additional
+    result: blocked
+    observed: Automatic approval review rejected the temporary static IPv4 change because it could
+      interrupt hardware access. The remaining setup and recovery checks completed on the original
+      address.
+    evidence: []
